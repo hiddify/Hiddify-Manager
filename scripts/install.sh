@@ -53,7 +53,19 @@ function run_step() { # run_step "Label" command...: a step run on its own, coun
     local label="$1"; shift
     "$@" && return 0
     local rc=$?
-    mark_failed "$label"
+    # A container keeps starting as before: its entrypoint (docker-init.sh, set -e) would stop on the install's error
+    [ "$DOCKER_MODE" == "true" ] || mark_failed "$label"
+    return $rc
+}
+
+function retry_step() { # retry_step "Label" command...: a step run again; working clears its earlier failure
+    local label="$1"; shift
+    if "$@"; then
+        mark_ok_again "$label"
+        return 0
+    fi
+    local rc=$?
+    [ "$DOCKER_MODE" == "true" ] || mark_failed "$label"
     return $rc
 }
 
@@ -122,8 +134,8 @@ function wait_for_certificates() {
     if [ "$rc" == 3 ]; then
         # Exit 3 = at least one certificate changed (already in HAProxy + apply-users). Refresh generated configs and
         # hiddify-core once more through the installer path so a mid-install race cannot leave it stale.
-        run_step "Configs" bash scripts/common/replace_variables.sh
-        DO_NOT_INSTALL=true run_step "Hiddify Core" install_run services/hiddify-core
+        retry_step "Configs" bash scripts/common/replace_variables.sh
+        DO_NOT_INSTALL=true retry_step "Hiddify Core" install_run services/hiddify-core
         rc=0
     fi
     if [ "$rc" != 0 ]; then
@@ -181,15 +193,11 @@ function main() {
 
         if [ "$DOCKER_MODE" != "true" ] && ! is_panel_db_external; then
             # make sure mysql is running: a retry of the parallel "MySQL" step, so it working clears that failure
-            if install_run services/mysql; then mark_ok_again "MySQL"; else mark_failed "MySQL"; fi
+            retry_step "MySQL" install_run services/mysql
         fi
         # The panel needs them all (it generates the reality pair, ...)
         update_progress "${PROGRESS_ACTION}" "Hiddify Panel" 7
-        if [ "$DOCKER_MODE" == "true" ]; then
-            install_run services/panel # a container keeps starting (its entrypoint stops on any error)
-        else
-            run_step "Hiddify Panel" install_run services/panel
-        fi
+        run_step "Hiddify Panel" install_run services/panel
     fi
 
     # The configs are rendered for the installed hiddify-core version (hiddifycore_version in the templates): install

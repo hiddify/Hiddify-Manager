@@ -69,10 +69,11 @@ function install_panel() {
     if is_installed hiddifypanel && [[ -z "$package_mode" || ($package_mode == "develop" || $package_mode == "beta" || $package_mode == "release") ]]; then
         hiddify-panel-cli set-setting -k package_mode -v $1
     fi
-    # A failed config update (or its install) is a failed run: the menu, the panel and the caller see it
-    [[ $config_update != 2 ]]
+    # A failed panel or config update (or its install) is a failed run: the menu, the panel and the caller see it
+    [[ $panel_update != 2 && $config_update != 2 ]]
 }
 
+# 0: updated, 1: nothing to update, 2: the update failed
 function update_panel() {
     update_progress "Checking for Update..." "Hiddify Panel" 5
     local package_mode=$1
@@ -102,13 +103,13 @@ function update_panel() {
                 activate_python_venv
                 if [ "$USE_VENV" == "310" ];then
                     install_python310
-                    install_panel_from_git "${package_mode}" pip || return 1
+                    install_panel_from_git "${package_mode}" pip || return 2 # failed (1 means nothing to update)
                 else
-                    install_panel_from_git "${package_mode}" "uv pip" || return 1
+                    install_panel_from_git "${package_mode}" "uv pip" || return 2 # failed (1 means nothing to update)
                 fi
             else 
                install_python310
-               install_panel_from_git "${package_mode}" pip3 || return 1
+               install_panel_from_git "${package_mode}" pip3 || return 2 # failed (1 means nothing to update)
             fi
             update_progress "Updated..." "Hiddify Panel to ${package_mode}" 50
             return 0
@@ -126,7 +127,7 @@ function update_panel() {
                 
                 disable_panel_services
                 
-                install_panel_from_git "" "uv pip" || return 1
+                install_panel_from_git "" "uv pip" || return 2 # failed (1 means nothing to update)
                 panel_path=$(hiddifypanel_path)
                 if [ -n "$latest" ]; then
                     echo "setting $latest in $panel_path/VERSION"
@@ -150,7 +151,7 @@ function update_panel() {
                 update_progress "Updating..." "Hiddify Panel from $current_panel_version to $latest" 10
                 # pip install -U --pre hiddifypanel==$latest
                 disable_panel_services
-                uv pip install -U --pre hiddifypanel
+                uv pip install -U --pre hiddifypanel || { error "Could not install the panel package"; return 2; }
                 update_progress "Updated..." "Hiddify Panel to $latest" 50
                 return 0
             fi
@@ -170,7 +171,7 @@ function update_panel() {
                 update_progress "Updating..." "Hiddify Panel from $current_panel_version to $latest" 10
                 # pip3 install -U hiddifypanel==$latest
                 disable_panel_services
-                uv pip install -U wheel hiddifypanel
+                uv pip install -U wheel hiddifypanel || { error "Could not install the panel package"; return 2; }
                 update_progress "Updated..." "Hiddify Panel to $latest" 50
                 return 0
             fi
@@ -263,6 +264,9 @@ function post_update_tasks() {
     local config_update=$2
     local package_mode=$3
     
+    if [[ $panel_update == 2 ]]; then
+        error "The panel update failed: see the errors above"
+    fi
     if [[ $config_update == 2 ]]; then
         error "The config update failed: see the errors above (the panel keeps running)"
     elif [[ $config_update != 0 ]]; then
@@ -271,7 +275,8 @@ function post_update_tasks() {
     remove_lock $NAME
 
     if [ "$package_mode" != "docker" ];then
-      if [[ $panel_update == 0 && $config_update == 1 ]]; then
+      # The new panel without the new configs (none, or their update failed): apply makes them with the new panel
+      if [[ $panel_update == 0 && $config_update != 0 ]]; then
           hiddify apply || bash /opt/hiddify-manager/scripts/apply_configs.sh --no-gui --no-log
       elif [[ $panel_update == 0 ]]; then
           restart_hiddify_panel restart

@@ -88,10 +88,16 @@ function main() {
         # and dump them with the CLI (the new code), not through the panel's HTTP API (reload_all_configs, dump_server_configs).
         export HIDDIFY_NO_HTTP_API=true
         bash <(curl -sSL $update_script) "$package_mode" "$force" "--no-gui" "--no-log"
+        update_code=$?
     else
         echo "Nothing to update"
+        update_code=0
     fi
     remove_lock $NAME
+    if [[ $update_code != 0 ]]; then
+        error "The update failed (code $update_code): see the errors above"
+        return $update_code
+    fi
     echo "---------------------Finished!------------------------"
 
 }
@@ -104,10 +110,11 @@ elif [[ " $@ " == *" --no-gui "* ]]; then
     if [[ " $@ " == *" --no-log "* ]]; then
         set -- "${@/--no-log/}"
         main "$@"
+        error_code=$?
     else
         main "$@" |& tee $LOG_FILE
+        error_code=${PIPESTATUS[0]} # main's, not tee's
     fi
-    error_code=$?
     remove_lock $NAME
 else
     show_progress_window --subtitle "Updater" --log $LOG_FILE /opt/hiddify-manager/scripts/update.sh $@ --no-gui --no-log
