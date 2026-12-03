@@ -49,15 +49,19 @@ service cron reload >/dev/null 2>&1
 
 
 ##### download videos
+# The GeoLite databases are optional (IP details): a failed download (GitHub not reachable) is not a failed panel install
 
 if [[ ! -e "GeoLite2-ASN.mmdb" || $(find "GeoLite2-ASN.mmdb" -mtime +1) ]]; then
-    curl --connect-timeout 10 -sL -o GeoLite2-ASN.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb && mv GeoLite2-ASN.mmdb1 GeoLite2-ASN.mmdb
+    curl --connect-timeout 10 -fsL -o GeoLite2-ASN.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb && mv GeoLite2-ASN.mmdb1 GeoLite2-ASN.mmdb ||
+        { rm -f GeoLite2-ASN.mmdb1; echo "WARNING: could not download GeoLite2-ASN.mmdb (optional; kept the old one if any)"; }
 fi
 if [[ ! -e "GeoLite2-Country.mmdb" || $(find "GeoLite2-Country.mmdb" -mtime +1) ]]; then
-    curl --connect-timeout 10 -sL -o GeoLite2-Country.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-Country.mmdb && mv GeoLite2-Country.mmdb1 GeoLite2-Country.mmdb
+    curl --connect-timeout 10 -fsL -o GeoLite2-Country.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-Country.mmdb && mv GeoLite2-Country.mmdb1 GeoLite2-Country.mmdb ||
+        { rm -f GeoLite2-Country.mmdb1; echo "WARNING: could not download GeoLite2-Country.mmdb (optional; kept the old one if any)"; }
 fi
 if [[ ! -e "GeoLite2-City.mmdb" || $(find "GeoLite2-City.mmdb" -mtime +1) ]]; then
-    curl --connect-timeout 10 -sL -o GeoLite2-City.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb && mv GeoLite2-City.mmdb1 GeoLite2-City.mmdb
+    curl --connect-timeout 10 -fsL -o GeoLite2-City.mmdb1 https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb && mv GeoLite2-City.mmdb1 GeoLite2-City.mmdb ||
+        { rm -f GeoLite2-City.mmdb1; echo "WARNING: could not download GeoLite2-City.mmdb (optional; kept the old one if any)"; }
 fi
 
 # bash download_yt.sh &

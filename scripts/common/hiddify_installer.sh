@@ -69,7 +69,8 @@ function install_panel() {
     if is_installed hiddifypanel && [[ -z "$package_mode" || ($package_mode == "develop" || $package_mode == "beta" || $package_mode == "release") ]]; then
         hiddify-panel-cli set-setting -k package_mode -v $1
     fi
-
+    # A failed config update (or its install) is a failed run: the menu, the panel and the caller see it
+    [[ $config_update != 2 ]]
 }
 
 function update_panel() {
@@ -183,6 +184,7 @@ function update_panel() {
     return 1
 }
 
+# 0: updated, 1: nothing to update, 2: the update (or its install) failed
 function update_config() {
     update_progress "Checking for Update..." "Hiddify Config" 55
     local package_mode=$1
@@ -192,6 +194,7 @@ function update_config() {
     case "$package_mode" in
         docker)
             echo "installing in docker mode"
+            # (the image build: its steps' errors stay warnings, as before)
             DO_NOT_RUN=true bash /opt/hiddify-manager/scripts/install.sh docker --no-gui --no-log
             echo "installing in docker mode finishs"
         ;;
@@ -201,7 +204,7 @@ function update_config() {
             #update_from_github "hiddify-manager.tar.gz" "https://github.com/hiddify/Hiddify-Manager/archive/refs/tags/${package_mode}.tar.gz" $latest
             update_from_github "hiddify-manager.zip" "https://github.com/hiddify/Hiddify-Manager/releases/download/${package_mode}/hiddify-manager.zip" $latest
             local update_code=$?
-            [[ $update_code == 0 ]] || return $update_code
+            [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
             update_progress "Updated..." "Hiddify Config to $latest" 100
             return 0
         ;;
@@ -214,7 +217,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.tar.gz" "https://github.com/hiddify/hiddify-manager/archive/refs/heads/dev.tar.gz" $latest
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -226,7 +229,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.zip" "https://github.com/hiddify/hiddify-manager/releases/download/v$latest/hiddify-manager.zip"
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -240,7 +243,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.zip" "https://github.com/hiddify/hiddify-manager/releases/latest/download/hiddify-manager.zip"
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -260,13 +263,15 @@ function post_update_tasks() {
     local config_update=$2
     local package_mode=$3
     
-    if [[ $config_update != 0 ]]; then
+    if [[ $config_update == 2 ]]; then
+        error "The config update failed: see the errors above (the panel keeps running)"
+    elif [[ $config_update != 0 ]]; then
         echo "---------------------Finished!------------------------"
     fi
     remove_lock $NAME
 
     if [ "$package_mode" != "docker" ];then
-      if [[ $panel_update == 0 && $config_update != 0 ]]; then
+      if [[ $panel_update == 0 && $config_update == 1 ]]; then
           hiddify apply || bash /opt/hiddify-manager/scripts/apply_configs.sh --no-gui --no-log
       elif [[ $panel_update == 0 ]]; then
           restart_hiddify_panel restart

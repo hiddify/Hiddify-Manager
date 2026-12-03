@@ -33,8 +33,29 @@ fi
 #   progress_tick "Label"                         one unit done (for steps made of several parts)
 # ---------------------------------------------------------------------------------------------
 declare -a _TASK_LABELS=() _TASK_CMDS=() _TASK_UNITS=()
-# The steps that failed in any run_parallel: the install then ends with an error (after finishing the rest)
+# The steps that failed (in run_parallel, or run on their own through run_step): the install then ends with an error
+# (after finishing the rest)
 declare -a FAILED_STEPS=()
+
+function mark_failed() { # a step failed: once in FAILED_STEPS, whichever way it ran
+    local s
+    for s in "${FAILED_STEPS[@]}"; do [ "$s" == "$1" ] && return; done
+    FAILED_STEPS+=("$1")
+}
+
+function mark_ok_again() { # a retry of a step worked: its earlier failure does not count
+    local s kept=()
+    for s in "${FAILED_STEPS[@]}"; do [ "$s" == "$1" ] || kept+=("$s"); done
+    FAILED_STEPS=("${kept[@]}")
+}
+
+function run_step() { # run_step "Label" command...: a step run on its own, counted in FAILED_STEPS when it fails
+    local label="$1"; shift
+    "$@" && return 0
+    local rc=$?
+    mark_failed "$label"
+    return $rc
+}
 
 function add_task() {
     local units=1
@@ -78,7 +99,8 @@ function run_parallel() {
 
     if [ -s "$PROGRESS_DIR/failed" ]; then
         error "These steps reported an error: $(paste -sd, "$PROGRESS_DIR/failed")"
-        mapfile -t -O "${#FAILED_STEPS[@]}" FAILED_STEPS <"$PROGRESS_DIR/failed"
+        local failed_label
+        while IFS= read -r failed_label; do mark_failed "$failed_label"; done <"$PROGRESS_DIR/failed"
     fi
     rm -rf "$PROGRESS_DIR"
     _TASK_LABELS=() _TASK_CMDS=() _TASK_UNITS=()
@@ -100,8 +122,8 @@ function wait_for_certificates() {
     if [ "$rc" == 3 ]; then
         # Exit 3 = at least one certificate changed (already in HAProxy + apply-users). Refresh generated configs and
         # hiddify-core once more through the installer path so a mid-install race cannot leave it stale.
-        bash scripts/common/replace_variables.sh
-        DO_NOT_INSTALL=true install_run services/hiddify-core
+        run_step "Configs" bash scripts/common/replace_variables.sh
+        DO_NOT_INSTALL=true run_step "Hiddify Core" install_run services/hiddify-core
         rc=0
     fi
     if [ "$rc" != 0 ]; then
@@ -158,12 +180,16 @@ function main() {
         run_parallel 2 6 "Common Tools and Requirements"
 
         if [ "$DOCKER_MODE" != "true" ] && ! is_panel_db_external; then
-            install_run services/mysql || FAILED_STEPS+=("MySQL") # make sure mysql is running
+            # make sure mysql is running: a retry of the parallel "MySQL" step, so it working clears that failure
+            if install_run services/mysql; then mark_ok_again "MySQL"; else mark_failed "MySQL"; fi
         fi
         # The panel needs them all (it generates the reality pair, ...)
         update_progress "${PROGRESS_ACTION}" "Hiddify Panel" 7
-        # A step run on its own (not in run_parallel) counts in FAILED_STEPS too: the install then ends with an error
-        install_run services/panel || FAILED_STEPS+=("Hiddify Panel")
+        if [ "$DOCKER_MODE" == "true" ]; then
+            install_run services/panel # a container keeps starting (its entrypoint stops on any error)
+        else
+            run_step "Hiddify Panel" install_run services/panel
+        fi
     fi
 
     # The configs are rendered for the installed hiddify-core version (hiddifycore_version in the templates): install
@@ -171,7 +197,8 @@ function main() {
     # finds it installed and only runs it.
     if [ "$MODE" != "apply_users" ] && [ "$DO_NOT_INSTALL" != "true" ]; then
         update_progress "${PROGRESS_ACTION}" "Hiddify Core" 8
-        DO_NOT_RUN=true install_run services/hiddify-core || FAILED_STEPS+=("Hiddify Core")
+        # (not counted: step 3 installs it again and counts that one)
+        DO_NOT_RUN=true install_run services/hiddify-core
     fi
 
     # 2) Read the panel's configs
@@ -180,7 +207,7 @@ function main() {
         set_config_from_hpanel
 
         update_progress "Applying Configs" "..." 11
-        bash scripts/common/replace_variables.sh
+        run_step "Configs" bash scripts/common/replace_variables.sh
     fi
 
     # 3) All the services at once; the bar moves each time one of them finishes
