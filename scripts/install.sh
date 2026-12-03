@@ -158,11 +158,12 @@ function main() {
         run_parallel 2 6 "Common Tools and Requirements"
 
         if [ "$DOCKER_MODE" != "true" ] && ! is_panel_db_external; then
-            install_run services/mysql # make sure mysql is running
+            install_run services/mysql || FAILED_STEPS+=("MySQL") # make sure mysql is running
         fi
         # The panel needs them all (it generates the reality pair, ...)
         update_progress "${PROGRESS_ACTION}" "Hiddify Panel" 7
-        install_run services/panel
+        # A step run on its own (not in run_parallel) counts in FAILED_STEPS too: the install then ends with an error
+        install_run services/panel || FAILED_STEPS+=("Hiddify Panel")
     fi
 
     # The configs are rendered for the installed hiddify-core version (hiddifycore_version in the templates): install
@@ -170,7 +171,7 @@ function main() {
     # finds it installed and only runs it.
     if [ "$MODE" != "apply_users" ] && [ "$DO_NOT_INSTALL" != "true" ]; then
         update_progress "${PROGRESS_ACTION}" "Hiddify Core" 8
-        DO_NOT_RUN=true install_run services/hiddify-core
+        DO_NOT_RUN=true install_run services/hiddify-core || FAILED_STEPS+=("Hiddify Core")
     fi
 
     # 2) Read the panel's configs
