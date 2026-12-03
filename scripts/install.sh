@@ -53,20 +53,15 @@ function run_step() { # run_step "Label" command...: a step run on its own, coun
     local label="$1"; shift
     "$@" && return 0
     local rc=$?
-    # A container keeps starting as before: its entrypoint (docker-init.sh, set -e) would stop on the install's error
+    # In Docker these standalone steps stay uncounted, as before this function existed: the container entrypoint
+    # (docker-init.sh, set -e) would stop on them. The run_parallel steps count there as they always did.
     [ "$DOCKER_MODE" == "true" ] || mark_failed "$label"
     return $rc
 }
 
-function retry_step() { # retry_step "Label" command...: a step run again; working clears its earlier failure
-    local label="$1"; shift
-    if "$@"; then
-        mark_ok_again "$label"
-        return 0
-    fi
-    local rc=$?
-    [ "$DOCKER_MODE" == "true" ] || mark_failed "$label"
-    return $rc
+function retry_step() { # retry_step "Label" command...: the same step run again; working clears its earlier failure
+    run_step "$@" || return
+    mark_ok_again "$1"
 }
 
 function add_task() {
@@ -135,7 +130,8 @@ function wait_for_certificates() {
         # Exit 3 = at least one certificate changed (already in HAProxy + apply-users). Refresh generated configs and
         # hiddify-core once more through the installer path so a mid-install race cannot leave it stale.
         retry_step "Configs" bash scripts/common/replace_variables.sh
-        DO_NOT_INSTALL=true retry_step "Hiddify Core" install_run services/hiddify-core
+        # only run.sh here (no install): a failed install in step 3 keeps counting
+        DO_NOT_INSTALL=true run_step "Hiddify Core" install_run services/hiddify-core
         rc=0
     fi
     if [ "$rc" != 0 ]; then

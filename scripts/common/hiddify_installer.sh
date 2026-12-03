@@ -92,7 +92,7 @@ function update_panel() {
                 error "Admin UI bundle missing: build the image with the Dockerfile (panel-ui stage)"
                 exit 1
             fi
-            uv pip install /opt/hiddify-manager/services/panel/src 
+            uv pip install /opt/hiddify-manager/services/panel/src || { error "Could not install the panel package"; return 2; }
             # pip install -U hiddifypanel
         ;;
         v*)
@@ -269,7 +269,7 @@ function post_update_tasks() {
     fi
     if [[ $config_update == 2 ]]; then
         error "The config update failed: see the errors above (the panel keeps running)"
-    elif [[ $config_update != 0 ]]; then
+    elif [[ $config_update != 0 && $panel_update != 2 ]]; then
         echo "---------------------Finished!------------------------"
     fi
     remove_lock $NAME

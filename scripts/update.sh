@@ -87,8 +87,15 @@ function main() {
         # The running panel stays the old code until install.sh restarts it at the end: install.sh must read the configs
         # and dump them with the CLI (the new code), not through the panel's HTTP API (reload_all_configs, dump_server_configs).
         export HIDDIFY_NO_HTTP_API=true
-        bash <(curl -sSL $update_script) "$package_mode" "$force" "--no-gui" "--no-log"
-        update_code=$?
+        # Downloaded first: a failed download must not run an empty script (that "succeeds")
+        local updater
+        if updater=$(curl -fsSL "$update_script") && [ -n "$updater" ]; then
+            bash <(printf '%s\n' "$updater") "$package_mode" "$force" "--no-gui" "--no-log"
+            update_code=$?
+        else
+            error "Could not download the updater from $update_script"
+            update_code=1
+        fi
     else
         echo "Nothing to update"
         update_code=0
