@@ -62,8 +62,13 @@ function install_panel() {
     # We downgrade the marshmallow because of api_flask is not supporting v4
     #/opt/hiddify-manager/.venv/bin/pip install "marshmallow<=3.26.1"
     
-    update_config "$package_mode" "$force"
-    config_update=$?
+    if [[ $panel_update == 2 ]]; then
+        # The panel package did not install: the configs are not updated (or installed) on top of a broken panel
+        config_update=1
+    else
+        update_config "$package_mode" "$force"
+        config_update=$?
+    fi
     post_update_tasks  "$panel_update" "$config_update" "$package_mode"
     
     if is_installed hiddifypanel && [[ -z "$package_mode" || ($package_mode == "develop" || $package_mode == "beta" || $package_mode == "release") ]]; then
@@ -92,7 +97,8 @@ function update_panel() {
                 error "Admin UI bundle missing: build the image with the Dockerfile (panel-ui stage)"
                 exit 1
             fi
-            uv pip install /opt/hiddify-manager/services/panel/src || { error "Could not install the panel package"; return 2; }
+            # the image build stops here at once, as for the missing UIs above
+            uv pip install /opt/hiddify-manager/services/panel/src || { error "Could not install the panel package"; exit 1; }
             # pip install -U hiddifypanel
         ;;
         v*)
