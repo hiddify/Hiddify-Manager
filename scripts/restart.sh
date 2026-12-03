@@ -24,12 +24,15 @@ function restart_service() {
             fi
             sleep 1
         done
-        printf "%-30s %-20s ---> %+19s \n" $s $before_stat  $new_status
+        # narrow enough for a phone (the panel shows this log); the states are coloured, so pad by their visible length
+        local plain
+        plain=$(printf '%s' "$before_stat" | sed 's/\x1b\[[0-9;]*m//g')
+        printf "%-24s %s%*s -> %s\n" "$s" "$before_stat" $((8 - ${#plain} > 0 ? 8 - ${#plain} : 0)) "" "$new_status"
     fi
 }
 function main() {
-    echo -e "\n----------------------------------------------------------------"
-    warning "$(printf "%-30s %-20s %s \n" "Name" "Old Status" "New Status")"
+    echo -e "\n--------------------------------------------"
+    warning "$(printf "%-24s %-12s%s" "Name" "Old Status" "New Status")"
     
     # Restart services and get their status (except hiddify-panel)
     for ss in $(hiddify_service_units); do
@@ -50,7 +53,7 @@ function main() {
     done
     wait
 
-    echo -e "----------------------------------------------------------------\n"
+    echo -e "--------------------------------------------\n"
 }
 mkdir -p /opt/hiddify-manager/data/log/
 main $@|& tee /opt/hiddify-manager/data/log/${LOG_NAME}.log
