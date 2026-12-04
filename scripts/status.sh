@@ -16,15 +16,15 @@ function main(){
     # systemctl status --no-pager hiddify-xray hiddify-core hiddify-haproxy|cat
     
     if warp_in_use; then
-        echo -e "\n----------------------------------------------------------------"
+        echo -e "\n--------------------------------------------"
         bash services/warp/status.sh
     fi
     
-    echo "----------------------------------------------------------------"
+    echo "--------------------------------------------"
     warning "- Global IP:"
     proxy_port=2000 # hiddify-core local socks5 port
     curl -s -x socks://127.0.0.1:$proxy_port --connect-timeout 1 http://ip-api.com?fields=country,city,org,query | sed 's|^|  |; /[{}]/d'
-    echo "----------------------------------------------------------------"
+    echo "--------------------------------------------"
     
     warning "- Services Status:"
     
@@ -35,11 +35,12 @@ function main(){
         
         (if systemctl is-enabled $s >/dev/null 2>&1 ; then
             status=$(get_pretty_service_status $s 2>&1)
-            printf "    %-50s %+19s \n" "$s" "$status"
+            # narrow enough for a phone (the panel shows this log): the longest unit name is 22 characters
+            printf "    %-26s %s\n" "$s" "$status"
         fi)&
     done
     wait
-    echo "----------------------------------------------------------------"
+    echo "--------------------------------------------"
     
     # echo "ignoring xray test"
     
