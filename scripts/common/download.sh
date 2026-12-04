@@ -51,8 +51,12 @@ else
     # Otherwise, use the input as a branch name
     base_url="https://raw.githubusercontent.com/hiddify/Hiddify-Manager/refs/heads/main/scripts"
 fi
-curl -sL -o /tmp/hiddify/hiddify_installer.sh $base_url/common/hiddify_installer.sh
-curl -sL -o /tmp/hiddify/utils.sh $base_url/common/utils.sh
+# -f: an error page is never saved as the installer; a failed download stops here with an error
+curl -fsSL -o /tmp/hiddify/hiddify_installer.sh $base_url/common/hiddify_installer.sh &&
+    curl -fsSL -o /tmp/hiddify/utils.sh $base_url/common/utils.sh || {
+    echo "ERROR: could not download the installer from $base_url" >&2
+    exit 1
+}
 chmod 700 /tmp/hiddify/*
 
 /tmp/hiddify/hiddify_installer.sh $@

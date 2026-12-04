@@ -62,16 +62,23 @@ function install_panel() {
     # We downgrade the marshmallow because of api_flask is not supporting v4
     #/opt/hiddify-manager/.venv/bin/pip install "marshmallow<=3.26.1"
     
-    update_config "$package_mode" "$force"
-    config_update=$?
+    if [[ $panel_update == 2 ]]; then
+        # The panel package did not install: the configs are not updated (or installed) on top of a broken panel
+        config_update=1
+    else
+        update_config "$package_mode" "$force"
+        config_update=$?
+    fi
     post_update_tasks  "$panel_update" "$config_update" "$package_mode"
     
     if is_installed hiddifypanel && [[ -z "$package_mode" || ($package_mode == "develop" || $package_mode == "beta" || $package_mode == "release") ]]; then
         hiddify-panel-cli set-setting -k package_mode -v $1
     fi
-
+    # A failed panel or config update (or its install) is a failed run: the menu, the panel and the caller see it
+    [[ $panel_update != 2 && $config_update != 2 ]]
 }
 
+# 0: updated, 1: nothing to update, 2: the update failed
 function update_panel() {
     update_progress "Checking for Update..." "Hiddify Panel" 5
     local package_mode=$1
@@ -90,7 +97,8 @@ function update_panel() {
                 error "Admin UI bundle missing: build the image with the Dockerfile (panel-ui stage)"
                 exit 1
             fi
-            uv pip install /opt/hiddify-manager/services/panel/src 
+            # the image build stops here at once, as for the missing UIs above
+            uv pip install /opt/hiddify-manager/services/panel/src || { error "Could not install the panel package"; exit 1; }
             # pip install -U hiddifypanel
         ;;
         v*)
@@ -101,13 +109,13 @@ function update_panel() {
                 activate_python_venv
                 if [ "$USE_VENV" == "310" ];then
                     install_python310
-                    install_panel_from_git "${package_mode}" pip || return 1
+                    install_panel_from_git "${package_mode}" pip || return 2 # failed (1 means nothing to update)
                 else
-                    install_panel_from_git "${package_mode}" "uv pip" || return 1
+                    install_panel_from_git "${package_mode}" "uv pip" || return 2 # failed (1 means nothing to update)
                 fi
             else 
                install_python310
-               install_panel_from_git "${package_mode}" pip3 || return 1
+               install_panel_from_git "${package_mode}" pip3 || return 2 # failed (1 means nothing to update)
             fi
             update_progress "Updated..." "Hiddify Panel to ${package_mode}" 50
             return 0
@@ -125,7 +133,7 @@ function update_panel() {
                 
                 disable_panel_services
                 
-                install_panel_from_git "" "uv pip" || return 1
+                install_panel_from_git "" "uv pip" || return 2 # failed (1 means nothing to update)
                 panel_path=$(hiddifypanel_path)
                 if [ -n "$latest" ]; then
                     echo "setting $latest in $panel_path/VERSION"
@@ -149,7 +157,7 @@ function update_panel() {
                 update_progress "Updating..." "Hiddify Panel from $current_panel_version to $latest" 10
                 # pip install -U --pre hiddifypanel==$latest
                 disable_panel_services
-                uv pip install -U --pre hiddifypanel
+                uv pip install -U --pre hiddifypanel || { error "Could not install the panel package"; return 2; }
                 update_progress "Updated..." "Hiddify Panel to $latest" 50
                 return 0
             fi
@@ -169,7 +177,7 @@ function update_panel() {
                 update_progress "Updating..." "Hiddify Panel from $current_panel_version to $latest" 10
                 # pip3 install -U hiddifypanel==$latest
                 disable_panel_services
-                uv pip install -U wheel hiddifypanel
+                uv pip install -U wheel hiddifypanel || { error "Could not install the panel package"; return 2; }
                 update_progress "Updated..." "Hiddify Panel to $latest" 50
                 return 0
             fi
@@ -183,6 +191,7 @@ function update_panel() {
     return 1
 }
 
+# 0: updated, 1: nothing to update, 2: the update (or its install) failed
 function update_config() {
     update_progress "Checking for Update..." "Hiddify Config" 55
     local package_mode=$1
@@ -192,6 +201,7 @@ function update_config() {
     case "$package_mode" in
         docker)
             echo "installing in docker mode"
+            # (the image build: its steps' errors stay warnings, as before)
             DO_NOT_RUN=true bash /opt/hiddify-manager/scripts/install.sh docker --no-gui --no-log
             echo "installing in docker mode finishs"
         ;;
@@ -201,7 +211,7 @@ function update_config() {
             #update_from_github "hiddify-manager.tar.gz" "https://github.com/hiddify/Hiddify-Manager/archive/refs/tags/${package_mode}.tar.gz" $latest
             update_from_github "hiddify-manager.zip" "https://github.com/hiddify/Hiddify-Manager/releases/download/${package_mode}/hiddify-manager.zip" $latest
             local update_code=$?
-            [[ $update_code == 0 ]] || return $update_code
+            [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
             update_progress "Updated..." "Hiddify Config to $latest" 100
             return 0
         ;;
@@ -214,7 +224,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.tar.gz" "https://github.com/hiddify/hiddify-manager/archive/refs/heads/dev.tar.gz" $latest
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -226,7 +236,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.zip" "https://github.com/hiddify/hiddify-manager/releases/download/v$latest/hiddify-manager.zip"
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -240,7 +250,7 @@ function update_config() {
                 update_progress "Updating..." "Hiddify Config from $current_config_version to $latest" 60
                 update_from_github "hiddify-manager.zip" "https://github.com/hiddify/hiddify-manager/releases/latest/download/hiddify-manager.zip"
                 local update_code=$?
-                [[ $update_code == 0 ]] || return $update_code
+                [[ $update_code == 0 ]] || return 2 # failed (1 means nothing to update)
                 update_progress "Updated..." "Hiddify Config to $latest" 100
                 return 0
             fi
@@ -260,12 +270,18 @@ function post_update_tasks() {
     local config_update=$2
     local package_mode=$3
     
-    if [[ $config_update != 0 ]]; then
+    if [[ $panel_update == 2 ]]; then
+        error "The panel update failed: see the errors above"
+    fi
+    if [[ $config_update == 2 ]]; then
+        error "The config update failed: see the errors above (the panel keeps running)"
+    elif [[ $config_update != 0 && $panel_update != 2 ]]; then
         echo "---------------------Finished!------------------------"
     fi
     remove_lock $NAME
 
     if [ "$package_mode" != "docker" ];then
+      # The new panel without the new configs (none, or their update failed): apply makes them with the new panel
       if [[ $panel_update == 0 && $config_update != 0 ]]; then
           hiddify apply || bash /opt/hiddify-manager/scripts/apply_configs.sh --no-gui --no-log
       elif [[ $panel_update == 0 ]]; then

@@ -109,5 +109,6 @@ if [ -f "/opt/hiddify-manager/config.env" ]; then
         # echo "temporary disable removing config.env"
     fi
 fi
-hiddify-panel-cli init-db
+# The database must be ready (migrations): if it is not, the panel step fails instead of starting a broken panel
+hiddify-panel-cli init-db || { echo "ERROR: hiddify-panel-cli init-db failed" >&2; exit 1; }
 systemctl start hiddify-panel.service
