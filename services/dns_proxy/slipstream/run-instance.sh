@@ -11,4 +11,5 @@ ARGS_FILE="${CFG_DIR}/args"
 
 # One argv token per line; skip blank lines and template comments.
 mapfile -t ARGS < <(grep -vE '^[[:space:]]*(#|$)' "$ARGS_FILE")
-exec "$BASE/slipstream-server" "${ARGS[@]}"
+[[ -s "$BASE/certs/cert.pem" && -s "$BASE/certs/key.pem" ]] || { echo "missing $BASE/certs/{cert,key}.pem (run install.sh)" >&2; exit 1; }
+exec "$BASE/slipstream-server" "${ARGS[@]}" --cert="$BASE/certs/cert.pem" --key="$BASE/certs/key.pem"

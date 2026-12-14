@@ -23,6 +23,11 @@ if dns_proxy_write_router_config "${HIDDIFY_GENERATED}/dnstm.json" "${HIDDIFY_GE
     systemctl daemon-reload
     systemctl enable hiddify-dnstm-router.service >/dev/null 2>&1 || true
     # Always restart: dnstm only reads its routes at startup.
+    if [ "${DOCKER_MODE:-}" = "true" ]; then
+        # The Docker systemctl can lose track of a running router; a leftover one keeps :53 with the old routes.
+        systemctl stop hiddify-dnstm-router.service >/dev/null 2>&1 || true
+        pkill -x dnstm 2>/dev/null || true
+    fi
     systemctl restart hiddify-dnstm-router.service || true
 else
     systemctl disable --now hiddify-dnstm-router.service >/dev/null 2>&1 || true
