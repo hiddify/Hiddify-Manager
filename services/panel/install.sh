@@ -4,6 +4,9 @@ install_package wireguard libev-dev libevdev2 default-libmysqlclient-dev build-e
 
 useradd -m hiddify-panel -s /bin/bash >/dev/null 2>&1
 usermod -aG hiddify-common hiddify-panel
+# data/cert was made at the start of the install, when this user did not exist yet (a fresh install), so it stayed
+# root's: hand it to the panel now, before init-db writes the certificates (else "can not write its files")
+ensure_cert_dir
 
 echo -n "" >> /opt/hiddify-manager/data/log/panel.log
 chown hiddify-panel /opt/hiddify-manager/data/log/panel.log
