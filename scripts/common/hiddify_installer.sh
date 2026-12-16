@@ -19,7 +19,9 @@ NAME="installer"
 LOG_FILE="$(log_file $NAME)"
 export USE_VENV=true
 
-if [ ! -f /opt/hiddify-manager/common/install.sh ] && [ ! -f /opt/hiddify-manager/scripts/install.sh ]; then
+# Never with data/ in it: that is the server's database, keys, certificates and backups (a tree whose scripts/ went
+# missing, e.g. an interrupted update, must be repaired by the download below, not wiped).
+if [ ! -f /opt/hiddify-manager/common/install.sh ] && [ ! -f /opt/hiddify-manager/scripts/install.sh ] && [ ! -e /opt/hiddify-manager/data ]; then
     rm -rf /opt/hiddify-manager
 fi
 
@@ -30,7 +32,7 @@ if [ ! -d "/opt/hiddify-manager/" ] && [ -d "/opt/hiddify-config/" ]; then
     ln -s /opt/hiddify-manager /opt/hiddify-config
 fi
 if [ ! -d "/opt/hiddify-manager/" ] && [ -d "/opt/hiddify-server/" ]; then
-    mv /opt/hiddify-config /opt/hiddify-manager
+    mv /opt/hiddify-server /opt/hiddify-manager
     ln -s /opt/hiddify-manager /opt/hiddify-server
 fi
 

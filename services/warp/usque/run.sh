@@ -7,6 +7,17 @@ if ! warp_in_use; then
     exit 0
 fi
 ensure_warp_data_links usque "$(pwd)"
+# Already up and working (every reboot, update and Apply runs this again): keep it. The full check below deletes the
+# warp interface, re-enrolls a new key and restarts the tunnel, dropping every connection going through WARP.
+# change_ip.sh asks for the full run (WARP_FULL_CHECK=1): it has just registered a new account.
+if [ -z "${WARP_FULL_CHECK:-}" ] && systemctl is-active --quiet hiddify-warp.service && [ -f "$(warp_usque_config)" ] &&
+    ! unit_changed_since_start hiddify-warp && warp_usque_real_test; then
+    account=$(sha256sum <"$(warp_usque_config)")
+    apply_warp_usque_plus "$(pwd)" || true
+    # a WARP+ key that changed the account: the tunnel takes it on a restart
+    [ "$(sha256sum <"$(warp_usque_config)")" = "$account" ] || _restart_warp_usque
+    exit 0
+fi
 stop_other_warp_backends
 
 if ! check_warp_usque_connection "$(pwd)"; then
