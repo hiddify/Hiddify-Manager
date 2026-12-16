@@ -120,8 +120,14 @@ function dns_proxy_write_router_config() {
     # The panel asks for 0.0.0.0:53 when there are tunnels (127.0.0.1:53 from panels before the template fix). A
     # wildcard :53 clashes with a local resolver (systemd-resolved holds 127.0.0.53:53 / 127.0.0.54:53), so listen on
     # the default-route interface address instead: reachable from outside (behind NAT, the address it is forwarded to).
-    local ip
-    ip=$(dns_proxy_listen_ip)
+    local ip i
+    # At boot (cron @reboot) the default route may not be up yet: wait for it a little, or the router gets 0.0.0.0:53,
+    # which systemd-resolved's :53 makes fail, and stays down until the next apply.
+    for i in $(seq 1 30); do
+        ip=$(dns_proxy_listen_ip)
+        [ -n "$ip" ] && break
+        sleep 1
+    done
     jq --arg addr "${ip:-0.0.0.0}:53" \
         'if (.listen.address // "") | test("^(0\\.0\\.0\\.0|127\\.)") then .listen.address = $addr else . end' \
         "$src" >"$dir/config.json.tmp" || return 1

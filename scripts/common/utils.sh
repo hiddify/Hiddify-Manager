@@ -327,6 +327,20 @@ function restart_hiddify_panel() {
     fi
 }
 
+# The unit (running or still starting) started before its unit file, or one of the files given, last changed: a reload,
+# or leaving it running, would keep the old ExecStart / environment / config.
+function unit_changed_since_start() {
+    local unit="$1" started start_s f
+    shift
+    started=$(systemctl show -p ExecMainStartTimestamp --value "$unit" 2>/dev/null)
+    [ -n "$started" ] || return 1
+    start_s=$(date -d "$started" +%s 2>/dev/null || echo 0)
+    for f in "$(readlink -f "/etc/systemd/system/$unit.service")" "$@"; do
+        [ -f "$f" ] && [ "$(stat -c %Y "$f")" -gt "$start_s" ] && return 0
+    done
+    return 1
+}
+
 function is_installed_pypi_package() {
     activate_python_venv
     package_name="$1"

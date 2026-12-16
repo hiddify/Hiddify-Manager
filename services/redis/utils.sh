@@ -67,7 +67,10 @@ function ensure_redis_data() {
         force_sync=1
     fi
 
-    if [ "$force_sync" = 1 ] || ! grep -q '^requirepass ' "$HIDDIFY_REDIS_LIVE_CONF"; then
+    # Not when it already holds exactly the password: this runs on every boot while hiddify-redis is starting, and a
+    # Redis reading the conf between the delete and the append would run without a password
+    if { [ "$force_sync" = 1 ] || ! grep -q '^requirepass ' "$HIDDIFY_REDIS_LIVE_CONF"; } &&
+        [ "$(grep '^requirepass ' "$HIDDIFY_REDIS_LIVE_CONF")" != "requirepass $(cat "$HIDDIFY_REDIS_PASS_FILE")" ]; then
         sed -i '/^requirepass /d' "$HIDDIFY_REDIS_LIVE_CONF"
         echo "requirepass $(cat "$HIDDIFY_REDIS_PASS_FILE")" >>"$HIDDIFY_REDIS_LIVE_CONF"
     fi

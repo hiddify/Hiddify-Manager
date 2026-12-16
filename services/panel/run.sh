@@ -83,17 +83,21 @@ if [ -z "$REDIS_MAIN_URI" ]; then
     REDIS_MAIN_URI="redis://:${REDIS_PASS}@127.0.0.1:6379/0"
 fi
 
-sed -i '/^SQLALCHEMY_DATABASE_URI/d;/^HIDDIFY_EXTERNAL_DB=/d;/^REDIS_URI/d;/^HIDDIFY_EXTERNAL_REDIS=/d' "$APP_CFG"
-echo "SQLALCHEMY_DATABASE_URI ='$SQLALCHEMY_DB_URI'" >>"$APP_CFG"
-echo "REDIS_URI_MAIN = '$REDIS_MAIN_URI'" >>"$APP_CFG"
+# Written aside and moved in at once: the panel (started by systemd while the @reboot install runs) or a CLI reading
+# app.cfg in between must never see it without its database / Redis lines.
+NEW_CFG=$(mktemp "$APP_CFG.XXXXXX") # mode 600
+sed '/^SQLALCHEMY_DATABASE_URI/d;/^HIDDIFY_EXTERNAL_DB=/d;/^REDIS_URI/d;/^HIDDIFY_EXTERNAL_REDIS=/d' "$APP_CFG" >"$NEW_CFG"
+echo "SQLALCHEMY_DATABASE_URI ='$SQLALCHEMY_DB_URI'" >>"$NEW_CFG"
+echo "REDIS_URI_MAIN = '$REDIS_MAIN_URI'" >>"$NEW_CFG"
 if [ -n "${SQLALCHEMY_DATABASE_URI:-}" ] || [ "$DB_IS_EXTERNAL" = "1" ]; then
-    echo "HIDDIFY_EXTERNAL_DB=True" >>"$APP_CFG"
+    echo "HIDDIFY_EXTERNAL_DB=True" >>"$NEW_CFG"
 fi
 if [ -n "${REDIS_URI_MAIN:-}" ] || [ "$REDIS_IS_EXTERNAL" = "1" ]; then
-    echo "HIDDIFY_EXTERNAL_REDIS=True" >>"$APP_CFG"
+    echo "HIDDIFY_EXTERNAL_REDIS=True" >>"$NEW_CFG"
 fi
 
-chown hiddify-panel:hiddify-panel "$APP_CFG"
+chown hiddify-panel:hiddify-panel "$NEW_CFG"
+mv -f "$NEW_CFG" "$APP_CFG"
 
 if [ -f "/opt/hiddify-manager/config.env" ]; then
     # systemctl restart --now hiddify-mysql

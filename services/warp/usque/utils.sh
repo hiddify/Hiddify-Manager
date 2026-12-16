@@ -69,7 +69,14 @@ function reset_warp_usque_account() {
     echo "Resetting WARP (usque) account..."
     mkdir -p "$data"
     if [ -e "$cfg" ]; then
-        mv -f "$cfg" "$data/config.json.backup" 2>/dev/null || true
+        # run.sh can reset several times in one run (a tunnel still coming up at boot fails the test): keep the account
+        # the run started with as the backup, not the one registered a moment ago
+        if [ -z "${WARP_USQUE_BACKED_UP:-}" ]; then
+            mv -f "$cfg" "$data/config.json.backup" 2>/dev/null || true
+            export WARP_USQUE_BACKED_UP=1
+        else
+            rm -f "$cfg" # the account registered a moment ago: a new one replaces it
+        fi
     elif [ -e "$svc_dir/config.json" ] && [ ! -L "$svc_dir/config.json" ]; then
         # Leftover from before configs lived in data/: archive it.
         mv -f "$svc_dir/config.json" "$data/config.json.backup" 2>/dev/null || true

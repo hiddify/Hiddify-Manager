@@ -311,10 +311,26 @@ function assert_mysql_conf_ready() {
     fi
 }
 
+# hiddify-mysql is up (or still starting) on its current binary, unit and my.cnf. Every reboot (cron @reboot, while
+# systemd is still starting it) and every update runs this install again: a restart would only cut the panel's
+# connections, and at boot cut short the start (crash recovery) systemd is doing.
+function mysql_running_current() {
+    local state pid
+    state=$(systemctl show -p ActiveState --value hiddify-mysql 2>/dev/null)
+    [ "$state" = active ] || [ "$state" = activating ] || return 1
+    pid=$(systemctl show -p MainPID --value hiddify-mysql 2>/dev/null)
+    [[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" != *" (deleted)" ]] || return 1
+    ! unit_changed_since_start hiddify-mysql "$HIDDIFY_MYSQL_CONF"
+}
+
 function start_mysql_server() {
     assert_mysql_conf_ready || return 1
-    free_mysql_listen_port || true
-    systemctl restart hiddify-mysql || systemctl start hiddify-mysql
+    if mysql_running_current; then
+        systemctl start hiddify-mysql # waits for a start still in progress
+    else
+        free_mysql_listen_port || true
+        systemctl restart hiddify-mysql || systemctl start hiddify-mysql
+    fi
     local i
     for i in $(seq 1 30); do
         if [ -S /var/run/mysqld/mysqld.sock ] || mysqladmin ping --silent 2>/dev/null; then

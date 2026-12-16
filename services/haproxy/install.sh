@@ -30,7 +30,13 @@ if [ "$need_install" = 1 ]; then
     echo "deb [signed-by=/usr/share/keyrings/HAPROXY-key-community.asc] https://www.haproxy.com/download/haproxy/performance/ubuntu/${REPO_TAG} ${CODENAME} main" >/etc/apt/sources.list.d/haproxy.list
     apt-get update -qq
     echo "Installing haproxy-awslc (>= ${HAPROXY_MIN_VERSION})"
-    install_package "haproxy-awslc"
+    if [ -n "$installed_ver" ]; then
+        # install_package skips a package installed at any version: the old one would stay, and every boot would come
+        # back here (key download, apt-get update) for nothing
+        with_lock apt apt-get -o DPkg::Lock::Timeout=900 install -y --only-upgrade haproxy-awslc
+    else
+        install_package "haproxy-awslc"
+    fi
 else
     echo "haproxy-awslc $installed_ver is already installed (>= ${HAPROXY_MIN_VERSION})"
 fi

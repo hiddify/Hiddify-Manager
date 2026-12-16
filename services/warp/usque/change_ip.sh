@@ -10,11 +10,11 @@ get_current_warp_ip() {
 
 change_warp_ip() {
     if [ ! -f "$(warp_usque_config)" ]; then
-        bash run.sh
+        WARP_FULL_CHECK=1 bash run.sh
         return
     fi
     reset_warp_usque_account "$(pwd)"
-    bash run.sh
+    WARP_FULL_CHECK=1 bash run.sh
 }
 
 current_warp_ip=$(get_current_warp_ip)

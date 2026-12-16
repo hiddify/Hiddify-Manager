@@ -25,7 +25,10 @@ systemctl enable --now systemd-resolved >/dev/null 2>&1 || true
 
 # install requirements for change_dns.py
 install_pypi_package pyyaml > /dev/null
-if ! nslookup google.com &> /dev/null; then
+# change_dns.py rewrites netplan for good and runs netplan apply: only when the system resolvers fail while 8.8.8.8
+# itself answers. At boot (this runs from cron @reboot) the network is often not up yet: no resolver answers, and the
+# server's own DNS must not be replaced (nor the network reconfigured mid-boot) for that.
+if ! nslookup google.com &> /dev/null && nslookup google.com 8.8.8.8 &> /dev/null; then
     warning "DNS is not working."
     ./change_dns.py 8.8.8.8 1.1.1.1
 fi
