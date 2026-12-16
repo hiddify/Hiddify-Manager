@@ -9,7 +9,11 @@ fi
 
 # STOP any running system redis first to avoid a window without a password
 systemctl disable --now redis-server >/dev/null 2>&1 || true
-pkill -9 redis-server >/dev/null 2>&1 || true
+# ...and any other redis-server left running, but never Hiddify's own (hiddify-redis.service): it shares the name, and
+# a kill -9 loses what it has not saved yet (the usage counters); this runs on every boot and update
+for pid in $(pgrep -x redis-server); do
+    grep -q 'hiddify-redis\.service' "/proc/$pid/cgroup" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
+done
 
 ensure_redis_data_dirs
 
