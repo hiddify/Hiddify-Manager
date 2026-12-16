@@ -72,7 +72,6 @@ download_package() {
     local package_name=$1
     local output_file=$2
     local requested_version=$3
-    echo "Entry: $entry"
 
     if [[ -z "$package_name" || -z "$output_file" ]]; then
         error "Usage: $0 download <package_name> <output_file> [<version>]"
@@ -95,7 +94,7 @@ download_package() {
     local force=0
     [[ "$4" == "force" || "$3" == "force" ]] && force=1
     local existing_version
-    existing_version=$(grep -m1 "^$package_name" "$CURRENT_PACKAGES" | cut -d'|' -f2)
+    existing_version=$(grep -m1 "^$package_name|" "$CURRENT_PACKAGES" | cut -d"|" -f2)
     
     if [[ "$requested_version" == "" ]]; then
         requested_version=$(get_latest_version $package_name $arch)

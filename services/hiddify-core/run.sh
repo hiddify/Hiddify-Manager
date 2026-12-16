@@ -16,26 +16,12 @@ set_files_in_folder_readable_to_hiddify_common_group /opt/hiddify-manager/genera
 
 # hiddify-core check -c /opt/hiddify-manager/generated/hiddify-core.json
 rm /opt/hiddify-manager/data/hiddify-core/tor/lock 2>/dev/null || true
-# A reload keeps the running binary: after install.sh put a new one in place, restart onto it.
+# A reload keeps the running binary: after install.sh put a new one in place, restart onto it. Otherwise reload a running
+# core and start a stopped one (a fresh install): a bare reload of a stopped unit fails with "is not active, cannot
+# reload", and a reload right after the restart would send SIGHUP to a core that is still starting.
 main_pid=$(systemctl show -p MainPID --value hiddify-core.service 2>/dev/null)
 if [[ "$main_pid" != "" && "$main_pid" != "0" && "$(readlink /proc/$main_pid/exe 2>/dev/null)" == *" (deleted)" ]]; then
 	systemctl restart hiddify-core.service
-fi
-echo "ignoring hiddify-core test"
-if [[ $? == 0 ]]; then
-	#systemctl restart hiddify-core.service
-	systemctl reload hiddify-core.service
-	systemctl start hiddify-core.service
-	# systemctl status hiddify-core.service --no-pager
 else
-	echo "Error in hiddify-core Config!!!! do not reload hiddify-core service"
-	sleep 3
-	hiddify-core check -c /opt/hiddify-manager/generated/hiddify-core.json
-	if [[ $? == 0 ]]; then
-		systemctl reload hiddify-core.service
-		systemctl start hiddify-core.service
-		systemctl status hiddify-core.service --no-pager
-	else
-		echo "Error in hiddify-core Config!!!! do not reload hiddify-core service"
-	fi
+	systemctl reload-or-restart hiddify-core.service
 fi
