@@ -21,12 +21,12 @@ function main(){
     fi
     
     echo "--------------------------------------------"
-    warning "- Global IP:"
+    info "- Global IP:"
     proxy_port=2000 # hiddify-core local socks5 port
     curl -s -x socks://127.0.0.1:$proxy_port --connect-timeout 1 http://ip-api.com?fields=country,city,org,query | sed 's|^|  |; /[{}]/d'
     echo "--------------------------------------------"
     
-    warning "- Services Status:"
+    info "- Services Status:"
     
     for s in $(hiddify_service_units); do
         { [ $s == "wg-quick@warp" ] || [ $s == "hiddify-warp" ]; } && ! warp_in_use && continue

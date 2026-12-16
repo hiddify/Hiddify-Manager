@@ -17,7 +17,7 @@ function warp_usque_real_test() {
     if [ "$error" = 0 ]; then
         success "WARP is WORKING!"
     else
-        warning "WARP is not working!"
+        info "WARP is not working (yet)"
     fi
     return $error
 }
@@ -110,7 +110,7 @@ function check_warp_usque_connection() {
     fi
     apply_warp_usque_plus "$svc_dir" || true
     if ! warp_usque_exec "$svc_dir" enroll >/dev/null 2>&1; then
-        warning "WARP enroll failed; registering a new account"
+        info "WARP enroll failed; registering a new account"
         reset_warp_usque_account "$svc_dir" || return $?
         warp_usque_exec "$svc_dir" enroll >/dev/null 2>&1 || return $?
     fi
@@ -127,7 +127,7 @@ function check_warp_usque_connection() {
     if warp_usque_real_test; then
         return 0
     fi
-    warning "WARP connectivity failed; registering a new account"
+    info "WARP connectivity failed; registering a new account"
     reset_warp_usque_account "$svc_dir" || return $?
     warp_usque_exec "$svc_dir" enroll >/dev/null 2>&1 || return $?
     ensure_warp_data_links usque "$svc_dir"

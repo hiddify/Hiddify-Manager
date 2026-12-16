@@ -8,7 +8,7 @@ function warp_wireguard_real_test() {
     if [ "$error" = 0 ]; then
         success "WARP is WORKING!"
     else
-        warning "WARP is not working!"
+        info "WARP is not working (yet)"
     fi
     return $error
 }
@@ -105,12 +105,12 @@ function check_warp_wireguard_connection() {
         reset_warp_wireguard_account "$svc_dir" || return $?
     fi
     if ! (cd "$svc_dir" && ./wgcf update >/dev/null 2>&1); then
-        warning "WARP account update failed; registering a new account"
+        info "WARP account update failed; registering a new account"
         reset_warp_wireguard_account "$svc_dir" || return $?
         (cd "$svc_dir" && ./wgcf update >/dev/null 2>&1) || return $?
     fi
     if ! generate_warp_wireguard_config "$svc_dir"; then
-        warning "WARP config generate failed; registering a new account"
+        info "WARP config generate failed; registering a new account"
         reset_warp_wireguard_account "$svc_dir" || return $?
         (cd "$svc_dir" && ./wgcf update >/dev/null 2>&1) || return $?
         generate_warp_wireguard_config "$svc_dir" || return $?
@@ -128,7 +128,7 @@ function check_warp_wireguard_connection() {
         return 0
     fi
     # Account still "valid" for wgcf update but dead on the wire — recreate and try once more.
-    warning "WARP connectivity failed; registering a new account"
+    info "WARP connectivity failed; registering a new account"
     reset_warp_wireguard_account "$svc_dir" || return $?
     (cd "$svc_dir" && ./wgcf update >/dev/null 2>&1) || return $?
     generate_warp_wireguard_config "$svc_dir" || return $?

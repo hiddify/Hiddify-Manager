@@ -7,8 +7,11 @@ version="" #use specific version if needed otherwise it will use the latest
 
 
 
-download_package hiddify-core sb.tar.gz $version
-if [ "$?" == "0"  ] || ! is_installed ./hiddify-core; then
+# packages.db (data/) outlives services/: force the download when the binary is gone, otherwise download_package says
+# "already downloaded" and the tar below has no archive to unpack.
+force=""
+is_installed ./hiddify-core || force=force
+if download_package hiddify-core sb.tar.gz "$version" $force; then
     tar -xzf sb.tar.gz  || exit 1
     cp -rf hiddify-core-*/. . || exit 2  # -r: the archive has a lib/ folder too
     # The archive too (~29 MB): the recorded version (set_installed_version below), not the file, skips the next download.
@@ -19,6 +22,9 @@ if [ "$?" == "0"  ] || ! is_installed ./hiddify-core; then
     ln -sf /opt/hiddify-manager/services/hiddify-core/hiddify-core /usr/bin/hiddify-core || exit 6
     rm geosite.db 2>/dev/null 
     set_installed_version hiddify-core $version
+elif ! is_installed ./hiddify-core; then
+    error "hiddify-core could not be downloaded (see above)"
+    exit 1
 fi
 
 # hiddify-core starts this program itself for the Tor outbound.

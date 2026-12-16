@@ -12,27 +12,37 @@ esac
 function restart_service() {
     local s=$1
     if systemctl is-enabled $s >/dev/null 2>&1 ; then
-        before_stat=$(get_pretty_service_status $s 2>&1)
+        # The old state is not coloured: an "inactive"/"failed" before a (re)start is no problem by itself, and the
+        # install progress window counts every red line as an error. The new state is red only when $ACTION did not
+        # get the service where it goes (exact states: "inactive" also contains "active").
+        local before_stat new_state new_status target=active
+        [ "$ACTION" = "stop" ] && target=inactive
+        before_stat=$(systemctl is-active $s 2>/dev/null)
         systemctl "$ACTION" $s &
         sleep 2
         for i in {1..10};do
-            new_status=$(get_pretty_service_status $s 2>&1)
+            new_state=$(systemctl is-active $s 2>/dev/null)
             if [ "$ACTION" = "stop" ]; then
-                [[ "$new_status" != *active* ]] && break
+                case "$new_state" in active | activating | deactivating | reloading) ;; *) break ;; esac
             else
-                [[ "$new_status" == *active* ]] && break
+                [ "$new_state" = "$target" ] && break
+                # crashed again ("activating" while it waits for Restart=): do not wait for a short "active" in between
+                service_crash_looping $s && { new_state=auto-restart; break; }
             fi
             sleep 1
         done
-        # narrow enough for a phone (the panel shows this log); the states are coloured, so pad by their visible length
-        local plain
-        plain=$(printf '%s' "$before_stat" | sed 's/\x1b\[[0-9;]*m//g')
-        printf "%-24s %s%*s -> %s\n" "$s" "$before_stat" $((8 - ${#plain} > 0 ? 8 - ${#plain} : 0)) "" "$new_status"
+        if [ "$new_state" = "$target" ]; then
+            new_status=$(success "$new_state" 2>&1)
+        else
+            new_status=$(error "$new_state" 2>&1)
+        fi
+        # narrow enough for a phone (the panel shows this log)
+        printf "%-24s %-8s -> %s\n" "$s" "$before_stat" "$new_status"
     fi
 }
 function main() {
     echo -e "\n--------------------------------------------"
-    warning "$(printf "%-24s %-12s%s" "Name" "Old Status" "New Status")"
+    info "$(printf "%-24s %-12s%s" "Name" "Old Status" "New Status")"
     
     # Restart services and get their status (except hiddify-panel)
     for ss in $(hiddify_service_units); do

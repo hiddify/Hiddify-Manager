@@ -9,7 +9,7 @@ if download_package slipstream slipstream-server "" $force; then
     chmod +x slipstream-server
     set_installed_version slipstream
 elif [[ ! -x ./slipstream-server ]]; then
-    echo "WARN: slipstream-server binary not installed (add slipstream to packages.lock)" >&2
+    warning "WARNING: slipstream-server binary not installed (add slipstream to packages.lock)"
 fi
 chown dns_proxy:dns_proxy slipstream-server 2>/dev/null || true
 
@@ -20,7 +20,7 @@ mkdir -p certs
 if [[ ! -s certs/cert.pem || ! -s certs/key.pem ]]; then
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
         -subj "/CN=slipstream" -keyout certs/key.pem -out certs/cert.pem >/dev/null 2>&1 ||
-        echo "WARN: could not create the slipstream certificate" >&2
+        warning "WARNING: could not create the slipstream certificate"
 fi
 chown -R root:dns_proxy certs 2>/dev/null || true
 chmod 750 certs && chmod 640 certs/*.pem 2>/dev/null || true

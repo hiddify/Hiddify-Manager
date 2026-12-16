@@ -37,10 +37,14 @@ declare -a _TASK_LABELS=() _TASK_CMDS=() _TASK_UNITS=()
 # (after finishing the rest)
 declare -a FAILED_STEPS=()
 
-function mark_failed() { # a step failed: once in FAILED_STEPS, whichever way it ran
+function has_failed() { # has_failed "Label": the step is in FAILED_STEPS
     local s
-    for s in "${FAILED_STEPS[@]}"; do [ "$s" == "$1" ] && return; done
-    FAILED_STEPS+=("$1")
+    for s in "${FAILED_STEPS[@]}"; do [ "$s" == "$1" ] && return 0; done
+    return 1
+}
+
+function mark_failed() { # a step failed: once in FAILED_STEPS, whichever way it ran
+    has_failed "$1" || FAILED_STEPS+=("$1")
 }
 
 function mark_ok_again() { # a retry of a step worked: its earlier failure does not count
@@ -187,8 +191,9 @@ function main() {
         fi
         run_parallel 2 6 "Common Tools and Requirements"
 
-        if [ "$DOCKER_MODE" != "true" ] && ! is_panel_db_external; then
-            # make sure mysql is running: a retry of the parallel "MySQL" step, so it working clears that failure
+        if [ "$DOCKER_MODE" != "true" ] && ! is_panel_db_external && has_failed "MySQL"; then
+            # The panel needs mysql: retry the parallel "MySQL" step when it failed (it working clears that failure).
+            # When it worked, mysql is running and the panel user is checked (services/mysql/install.sh).
             retry_step "MySQL" install_run services/mysql
         fi
         # The panel needs them all (it generates the reality pair, ...)
@@ -198,11 +203,12 @@ function main() {
 
     # The configs are rendered for the installed hiddify-core version (hiddifycore_version in the templates): install
     # it first, or an upgrade renders for the old core and the new one refuses the config (crash loop). Step 3 then
-    # finds it installed and only runs it.
+    # only runs it.
+    core_installed=false
     if [ "$MODE" != "apply_users" ] && [ "$DO_NOT_INSTALL" != "true" ]; then
         update_progress "${PROGRESS_ACTION}" "Hiddify Core" 8
-        # (not counted: step 3 installs it again and counts that one)
-        DO_NOT_RUN=true install_run services/hiddify-core
+        # (not counted: when it fails, step 3 installs it again and counts that one)
+        DO_NOT_RUN=true install_run services/hiddify-core && core_installed=true
     fi
 
     # 2) Read the panel's configs
@@ -236,7 +242,12 @@ function main() {
         add_task "Xray" install_run services/xray 1
     fi
     add_task "Wireguard" install_run services/wireguard "$(hconfig "wireguard_enable")"
-    add_task "Hiddify Core" install_run services/hiddify-core
+    if [ "$core_installed" == "true" ]; then
+        # installed above, before the configs were rendered: only run it now
+        add_task "Hiddify Core" DO_NOT_INSTALL=true install_run services/hiddify-core
+    else
+        add_task "Hiddify Core" install_run services/hiddify-core
+    fi
     add_task "Clash Meta" install_run services/clash
     run_parallel 11 98 "${PROGRESS_ACTION}"
     if [ "$MODE" != "apply_users" ] && [ "$DO_NOT_RUN" != "true" ]; then
