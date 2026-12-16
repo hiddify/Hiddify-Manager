@@ -80,10 +80,12 @@ function ensure_cert_dir() {
     local dir="$HIDDIFY_DATA/cert"
     mkdir -p "$dir"
     ensure_service_group
+    # _default/: the certificate for clients without SNI (HAProxy's default-crt); HAProxy does not start without it
+    bash /opt/hiddify-manager/services/haproxy/ensure_default_cert.sh
     if id -u hiddify-panel >/dev/null 2>&1; then
         chown -R hiddify-panel:hiddify-common "$dir"
     fi
-    chmod 2750 "$dir"
+    chmod 2750 "$dir" "$dir/_default" 2>/dev/null
     find "$dir" -type f -exec chmod 640 {} + 2>/dev/null || true
 }
 

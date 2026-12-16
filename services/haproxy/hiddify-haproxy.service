@@ -11,6 +11,8 @@ EnvironmentFile=-/etc/sysconfig/haproxy
 EnvironmentFile=-/opt/hiddify-manager/data/haproxy/envfile
 
 Environment="CONFIG=/opt/hiddify-manager/generated/haproxy.cfg" "PIDFILE=/run/haproxy.pid" "EXTRAOPTS=-S /run/haproxy-master.sock"
+# HAProxy does not start without its default-crt file: a self-signed stand-in when the panel has not written it
+ExecStartPre=/bin/bash /opt/hiddify-manager/services/haproxy/ensure_default_cert.sh
 ExecStartPre=/usr/sbin/haproxy -Ws -f $CONFIG -c -q $EXTRAOPTS
 ExecStart=/usr/sbin/haproxy -Ws -f $CONFIG -p $PIDFILE $EXTRAOPTS
 ExecReload=/usr/sbin/haproxy -Ws -f $CONFIG -c -q $EXTRAOPTS
