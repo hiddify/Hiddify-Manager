@@ -276,10 +276,17 @@ function success() {
     echo -e "\033[92m$1\033[0m" >&2
 }
 
+# A service that exited (crashed) and waits for systemd to start it again (Restart=): is-active says "activating" then too
+function service_crash_looping() {
+    [ "$(systemctl show -p SubState --value "$1" 2>/dev/null)" = auto-restart ]
+}
+
 function get_pretty_service_status() {
     status=$(systemctl is-active $1)
     if [ $? == 0 ]; then
         success $status
+    elif service_crash_looping $1; then
+        error auto-restart
     elif [ "$status" = activating ] || [ "$status" = reloading ]; then
         info $status  # on its way up (just (re)started): not a problem yet
 	else

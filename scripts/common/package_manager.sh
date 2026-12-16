@@ -100,7 +100,7 @@ download_package() {
         requested_version=$(get_latest_version $package_name $arch)
     fi
     
-    entry=$(grep "^$package_name|$requested_version" "$PACKAGES_LOCK" | grep "$arch")
+    entry=$(grep "^$package_name|$requested_version|$arch|" "$PACKAGES_LOCK")
     
     if [[ $force == 0 && "$requested_version" == "$existing_version" ]]; then
         echo "Package $package_name version $requested_version for $arch already downloaded."
@@ -139,7 +139,7 @@ get_latest_version() {
         local package_name=$1
         local arch=$2
         local entry
-        entry=$(grep "^$package_name" "$PACKAGES_LOCK" | grep "$arch" | sort -t'|' -k2.1V | tail -n 1)
+        entry=$(grep "^$package_name|" "$PACKAGES_LOCK" | grep "$arch" | sort -t'|' -k2.1V | tail -n 1)
         local version
         version=${entry#*$package_name|} # remove package name
         version=${version%%|*} # remove the rest

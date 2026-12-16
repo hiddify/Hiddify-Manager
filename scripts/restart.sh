@@ -26,6 +26,8 @@ function restart_service() {
                 case "$new_state" in active | activating | deactivating | reloading) ;; *) break ;; esac
             else
                 [ "$new_state" = "$target" ] && break
+                # crashed again ("activating" while it waits for Restart=): do not wait for a short "active" in between
+                service_crash_looping $s && { new_state=auto-restart; break; }
             fi
             sleep 1
         done
