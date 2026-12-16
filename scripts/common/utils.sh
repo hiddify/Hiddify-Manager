@@ -257,12 +257,19 @@ function get_package_mode() {
     reload_all_configs | jq -r '.chconfigs["0"].package_mode'
 }
 
+# error/warning: only for real problems (something failed, or the admin must act). The install progress window
+# (cli_progress) counts every red line as an error and every yellow one as a warning.
 function error() {
     echo -e "\033[91m$1\033[0m" >&2
 }
 
 function warning() {
     echo -e "\033[93m$1\033[0m" >&2
+}
+
+# info: progress, headings and expected states. Cyan: not counted as a problem by the progress window.
+function info() {
+    echo -e "\033[96m$1\033[0m" >&2
 }
 
 function success() {
@@ -273,6 +280,8 @@ function get_pretty_service_status() {
     status=$(systemctl is-active $1)
     if [ $? == 0 ]; then
         success $status
+    elif [ "$status" = activating ] || [ "$status" = reloading ]; then
+        info $status  # on its way up (just (re)started): not a problem yet
 	else
         error $status
 	fi
@@ -460,7 +469,7 @@ function _download_nodejs() {
     install_package curl xz-utils ca-certificates >/dev/null 2>&1
     tmp=$(mktemp -d /var/tmp/hiddify-node.XXXXXX) || return 1
     for mirror in $HIDDIFY_NODE_MIRRORS; do
-        warning "Downloading Node.js v${HIDDIFY_NODE_VERSION} from ${mirror} (only to build the admin UI)..." >&2
+        info "Downloading Node.js v${HIDDIFY_NODE_VERSION} from ${mirror} (only to build the admin UI)..." >&2
         if curl -fsSL --retry 2 --connect-timeout 15 -o "$tmp/$name.tar.xz" "$mirror/v${HIDDIFY_NODE_VERSION}/$name.tar.xz" &&
             curl -fsSL --retry 2 --connect-timeout 15 -o "$tmp/SHASUMS256.txt" "$mirror/v${HIDDIFY_NODE_VERSION}/SHASUMS256.txt" &&
             (cd "$tmp" && grep " $name.tar.xz\$" SHASUMS256.txt | sha256sum -c --status); then
@@ -472,7 +481,7 @@ function _download_nodejs() {
                 return 0
             fi
         fi
-        warning "Node.js download from ${mirror} failed or did not verify" >&2
+        info "Node.js download from ${mirror} failed or did not verify; trying the next mirror" >&2
         rm -f "$tmp/$name.tar.xz" "$tmp/SHASUMS256.txt"
     done
     rm -rf "$tmp"
@@ -499,7 +508,7 @@ function ensure_nodejs() {
     [ "$(_node_major)" -ge 18 ] && command -v npm >/dev/null 2>&1 || return 1
     # Upgrade the private copy's npm once; `-g` installs into $dir (Node's own prefix), not the system.
     if [ -n "$HIDDIFY_NPM_VERSION" ] && [ "$(npm -v 2>/dev/null)" != "$HIDDIFY_NPM_VERSION" ]; then
-        warning "Updating npm $(npm -v) -> $HIDDIFY_NPM_VERSION (private Node only)..." >&2
+        info "Updating npm $(npm -v) -> $HIDDIFY_NPM_VERSION (private Node only)..." >&2
         if ! npm install -g --no-audit --no-fund --loglevel=error "npm@$HIDDIFY_NPM_VERSION"; then
             warning "Could not update npm; building with npm $(npm -v)" >&2
         fi
@@ -532,7 +541,7 @@ function _add_build_swap() {
         warning "Only ${have} MB of memory free and not enough disk for temporary swap; the admin UI build may fail"
         return 0
     fi
-    warning "Only ${have} MB of memory free: adding ${size_mb} MB of temporary swap for the admin UI build"
+    info "Only ${have} MB of memory free: adding ${size_mb} MB of temporary swap for the admin UI build"
     swapoff "$_HIDDIFY_UI_SWAPFILE" >/dev/null 2>&1
     rm -f "$_HIDDIFY_UI_SWAPFILE"
     if ! { fallocate -l "${size_mb}M" "$_HIDDIFY_UI_SWAPFILE" 2>/dev/null || dd if=/dev/zero of="$_HIDDIFY_UI_SWAPFILE" bs=1M count="$size_mb" status=none; }; then
@@ -842,8 +851,10 @@ function link_cert_state() {
     fi
 }
 
-# The panel's links, grouped by how safe they are to open: a trusted certificate (green), self-signed (yellow: the
-# browser warns), plain http (red). Clickable in terminals that support links.
+# The panel's links, grouped by how safe they are to open: a trusted certificate (green), self-signed (cyan: the
+# browser warns), plain http (magenta). Clickable in terminals that support links. Not red/yellow: the install
+# progress window would count every link as an error/warning, though they are expected (a fresh install has no
+# trusted certificate yet, and the http links always exist).
 function print_panel_links() {
     local -a trusted=() self_signed=() insecure=()
     local link
@@ -870,8 +881,8 @@ function print_panel_links() {
     echo
     printf "  %sOpen your panel%s\n\n" "$bold" "$reset"
     # The best last: right above the prompt, where the eye lands
-    _panel_link_group $'\e[91m' "✖" "Insecure" "not encrypted (http): avoid" "${insecure[@]}"
-    _panel_link_group $'\e[93m' "⚠" "Self-signed" "the browser warns; use these only if the secure ones do not open" "${self_signed[@]}"
+    _panel_link_group $'\e[95m' "✖" "Insecure" "not encrypted (http): avoid" "${insecure[@]}"
+    _panel_link_group $'\e[96m' "⚠" "Self-signed" "the browser warns; use these only if the secure ones do not open" "${self_signed[@]}"
     _panel_link_group $'\e[92m' "✔" "Secure" "a trusted certificate" "${trusted[@]}"
 }
 
@@ -912,7 +923,7 @@ function check_hiddify_panel() {
                         error "Installation Failed!"
                         exit 32
                     fi
-                    warning "an important service $s is not activating yet"
+                    info "an important service $s is not active yet; waiting"
                     sleep 1
                 fi
             done
@@ -981,7 +992,7 @@ function run_timed() {
     "$@"
     rc=$?
     echo "$label: end in $((SECONDS - start))s (exit $rc)"
-    [ "$rc" -eq 0 ] || echo "$label: failed (exit $rc)" >&2
+    [ "$rc" -eq 0 ] || error "$label: failed (exit $rc)"
     return $rc
 }
 

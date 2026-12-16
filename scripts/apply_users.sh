@@ -14,7 +14,7 @@ apply_users() {
     ensure_generated_permissions
     echo "Dumping user configs into $HIDDIFY_GENERATED"
     dump_server_configs "xray,hiddify-core,wireguard,telemt" || {
-        echo "Failed to dump user configs into $HIDDIFY_GENERATED" >&2
+        error "Failed to dump user configs into $HIDDIFY_GENERATED"
         return 1
     }
     echo "Reloading services"

@@ -58,7 +58,7 @@ timing "certificates"
 
 ensure_generated_permissions
 dump_server_configs || {
-    echo "Failed to dump server configs into $HIDDIFY_GENERATED" >&2
+    error "Failed to dump server configs into $HIDDIFY_GENERATED"
     exit 1
 }
 ensure_generated_permissions

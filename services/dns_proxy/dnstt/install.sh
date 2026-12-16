@@ -11,5 +11,5 @@ if download_package vaydns vaydns-server "" $force; then
     chmod +x vaydns-server
     set_installed_version vaydns
 elif [[ ! -x ./vaydns-server ]]; then
-    echo "WARN: vaydns-server binary not installed" >&2
+    warning "WARNING: vaydns-server binary not installed"
 fi

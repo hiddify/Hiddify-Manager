@@ -17,14 +17,14 @@ if download_package dnstm dnstm "" $force; then
     chmod +x dnstm
     set_installed_version dnstm
 elif [[ ! -x ./dnstm ]]; then
-    echo "WARN: dnstm binary not installed" >&2
+    warning "WARNING: dnstm binary not installed"
 fi
 
 # The router runs as dns_proxy and binds :53. systemd grants that through AmbientCapabilities= in the unit,
 # but the Docker image runs units with a python systemctl that ignores it, so give the binary the capability.
 if [ "${DOCKER_MODE:-}" = "true" ] && [[ -x ./dnstm ]]; then
     command -v setcap >/dev/null || install_package libcap2-bin
-    setcap cap_net_bind_service=+ep ./dnstm || echo "WARN: setcap failed: the DNS router cannot bind :53" >&2
+    setcap cap_net_bind_service=+ep ./dnstm || warning "WARNING: setcap failed: the DNS router cannot bind :53"
 fi
 
 # Each installer downloads into its cwd, and run-instance.sh looks next to itself.

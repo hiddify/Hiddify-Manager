@@ -13,6 +13,6 @@ if download_package masterdns masterdnsvpn-server.zip "" $force; then
     chmod +x bin/masterdnsvpn-server
     set_installed_version masterdns
 elif [[ ! -x ./bin/masterdnsvpn-server ]]; then
-    echo "WARN: masterdnsvpn-server binary not installed (add masterdnsvpn to packages.lock)" >&2
+    warning "WARNING: masterdnsvpn-server binary not installed (add masterdnsvpn to packages.lock)"
 fi
 chown dns_proxy:dns_proxy bin/masterdnsvpn-server 2>/dev/null || true
