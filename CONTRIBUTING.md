@@ -3,7 +3,7 @@
 We are looking for contributors for this project. Please send email to hiddify@gmail.com
 To set up a development server, see **[DEVELOPMENT.md](DEVELOPMENT.md)** (clone into `/opt/hiddify-manager` with its
 submodule, `make build`, open it in VS Code).
-Basic tutorial on how to contibute to HiddifyManager is [here](https://hiddify.com/manager/contribution/How-to-contribute-to-this-project/)
+Basic tutorial on how to contribute to HiddifyManager is [here](https://hiddify.com/manager/contribution/How-to-contribute-to-this-project/)
 
 We need several type of helps:
 - Introducing our panel (we don't have any big media 😦)
@@ -38,7 +38,7 @@ This directory contains installation/initialization scripts of the [Xray-core](h
 The configs directory contains Xray's config files, which are Jinja2 (.j2) files. These config files are dynamically generated based on the panel configurations.
 
 #### ```/singbox/```
-This direcotry contails installation/initialization scripts of the [Sing-box](https://github.com/SagerNet/sing-box).
+This directory contains installation/initialization scripts of the [Sing-box](https://github.com/SagerNet/sing-box).
 
 The configs directory contains Sing-box's config files, which are Jinja2 (.j2) files. These config files are dynamically generated based on the panel configurations.
 
