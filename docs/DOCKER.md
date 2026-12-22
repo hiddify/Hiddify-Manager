@@ -1,6 +1,6 @@
-# Docker install (experimental)
+# Docker install
 
-Docker support in Hiddify Manager is **experimental**. Prefer a bare-metal install (`bash <(curl https://i.hiddify.com/beta)`) for production until the items below are closed.
+Docker is a supported way to run Hiddify Manager. See the [step-by-step guide](https://hiddify.com/manager/installation-and-setup/Install-Hiddify-using-Docker/) on the site; this page has the technical details.
 
 ## Quick start (published image)
 
@@ -29,31 +29,22 @@ The installer:
 2. Activates `image: ghcr.io/hiddify/hiddify-manager:<tag>` and disables `build: .`.
 3. Randomizes `MYSQL_PASSWORD` / `REDIS_PASSWORD` and **rewrites** `SQLALCHEMY_DATABASE_URI` / `REDIS_URI_MAIN` to match.
 
-## Dedicated server vs co-existence
+## Network
 
-| Profile | File | Network | Privileged | Ports | Use when |
-|---------|------|---------|------------|-------|----------|
-| **Host (default)** | `docker-compose.yml` | `network_mode: host` | yes | all host ports (80/443 + proxies) | machine is mainly Hiddify |
-| **Bridge** | `docker-compose.bridge.yml` | bridge | no | 80/TCP, 443/TCP+UDP only | other stacks already bind host ports |
+`docker-compose.yml` runs the panel container **privileged** with `network_mode: host`, so it uses the
+host's ports directly (80/443 and the proxy ports). Use a machine that is mainly for Hiddify: another
+service that already listens on those ports conflicts with it.
 
-Bridge mode needs URIs that use Compose DNS names:
-
-```env
-SQLALCHEMY_DATABASE_URI="mysql+mysqldb://hiddifypanel:PASS@mariadb:3306/hiddifypanel?charset=utf8mb4"
-REDIS_URI_MAIN="redis://:PASS@redis:6379/1"
-```
-
-Host mode keeps `127.0.0.1` (MariaDB/Redis published on localhost only).
+The URIs in `docker.env` use `127.0.0.1` (MariaDB/Redis are published on localhost only).
 
 For remote MySQL/MariaDB or Redis servers instead of the built-in containers, see
 [EXTERNAL_DATABASE.md](EXTERNAL_DATABASE.md) (override file:
 `docker-compose.external-db.yml`).
 
-## Runtime limitations (not “stable” yet)
+## Runtime notes
 
 - Process model still uses a **python-systemctl** shim (not a dedicated container PID 1/supervisor).
-- Default profile uses **privileged + host network** because HAProxy/Xray/hiddify-core open many listener ports.
-- Bridge profile does **not** publish the full dynamic proxy port set; use host profile for full proxy coverage.
+- The container uses **privileged + host network** because HAProxy/Xray/hiddify-core open many listener ports.
 - Image entrypoint runs an apply/start pass on boot; editable `uv pip install -e` runs only when the panel source is bind-mounted or `HIDDIFY_PANEL_EDITABLE=1`.
 
 ## Develop against a mounted panel

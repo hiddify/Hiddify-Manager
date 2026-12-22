@@ -31,7 +31,7 @@ FLUSH PRIVILEGES;
 ## Bare-metal server
 
 1. Export the URIs in the shell that will run the installer — they are read
-   from the environment at install/apply time (`scripts/panel/run.sh`):
+   from the environment at install/apply time (`services/panel/run.sh`):
 
     ```bash
     export SQLALCHEMY_DATABASE_URI="mysql+mysqldb://hiddifypanel:STRONG_PASS@db.example.com:3306/hiddifypanel?charset=utf8mb4"
@@ -55,8 +55,8 @@ HIDDIFY_EXTERNAL_DB=True
 
 Every later install/update **re-uses the persisted URI**, even when the env
 vars are no longer exported, and keeps skipping the local MariaDB/Redis
-install. Use the same export (or `hiddify apply-users`) for the switch to happen
-deliberately.
+install. To switch an installed server on purpose, export the new URI and re-run
+the installer (`hiddify install`) in the same shell.
 
 To go back to the built-in database:
 
