@@ -11,22 +11,24 @@ ensure_warp_data_links usque "$(pwd)"
 # warp interface, re-enrolls a new key and restarts the tunnel, dropping every connection going through WARP.
 # change_ip.sh asks for the full run (WARP_FULL_CHECK=1): it has just registered a new account.
 if [ -z "${WARP_FULL_CHECK:-}" ] && systemctl is-active --quiet hiddify-warp.service && [ -f "$(warp_usque_config)" ] &&
-    ! unit_changed_since_start hiddify-warp && warp_usque_real_test; then
-    account=$(sha256sum <"$(warp_usque_config)")
+    ! unit_changed_since_start hiddify-warp && warp_usque_real_test 2; then
+    WARP_PLUS_CHANGED=0
     apply_warp_usque_plus "$(pwd)" || true
-    # a WARP+ key that changed the account: the tunnel takes it on a restart
-    [ "$(sha256sum <"$(warp_usque_config)")" = "$account" ] || _restart_warp_usque
+    # usque account set updates the license server-side without changing config.json
+    [ "$WARP_PLUS_CHANGED" = 1 ] && _restart_warp_usque
     exit 0
 fi
 stop_other_warp_backends
 
 if ! check_warp_usque_connection "$(pwd)"; then
-    reset_warp_usque_account "$(pwd)"
-    if ! check_warp_usque_connection "$(pwd)"; then
+    if ! warp_usque_may_reset "$(pwd)"; then
+        error "!!!!!!!!!!!!!!! WARP (usque) ERROR"
+        exit 1
+    fi
+    if ! reset_warp_usque_account "$(pwd)" || ! check_warp_usque_connection "$(pwd)"; then
         # Last try without a WARP+ key (a bad key leaves the account unusable).
         export WARP_USQUE_SKIP_PLUS=1
-        reset_warp_usque_account "$(pwd)"
-        if ! check_warp_usque_connection "$(pwd)"; then
+        if ! warp_usque_may_reset "$(pwd)" || ! reset_warp_usque_account "$(pwd)" || ! check_warp_usque_connection "$(pwd)"; then
             error "!!!!!!!!!!!!!!! WARP (usque) ERROR"
             exit 1
         fi
