@@ -623,6 +623,46 @@ function build_panel_admin_ui() {
     success "Admin UI built"
 }
 
+# check_panel_user_ui <panel source dir>
+# Checks the built user_front before it is installed: manifest.json parses, the entry
+# bundle (and its CSS) exist, and the bundle is not the one corrupted by the old
+# install_prebuilt.sh sed (see the comment in the Python check).
+function check_panel_user_ui() {
+    local src="${1%/}"
+    python3 - "$src/hiddifypanel/static/user-front" <<'PY'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+try:
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+except (OSError, ValueError) as e:
+    sys.exit(f"user UI manifest.json is missing or invalid: {e}")
+if not isinstance(manifest, dict):
+    sys.exit("user UI manifest.json is not a JSON object")
+entry = next(
+    (e for e in manifest.values() if isinstance(e, dict) and e.get("isEntry") and e.get("file")),
+    None,
+)
+if entry is None:
+    sys.exit("user UI manifest.json has no entry")
+files = [entry["file"], *(entry.get("css") or [])]
+missing = [f for f in files if not (root / f).is_file() or (root / f).stat().st_size == 0]
+if missing:
+    sys.exit(f"user UI build is missing {', '.join(missing)}")
+# hiddify-user-front before 3629067 rewrote the bundle with
+# sed 's|../i18n/|../static/user-front/i18n/|g'. The unescaped dots matched the
+# ')}/i18n/' part of the locale path and removed ')}', so the bundle no longer
+# parses and the user page stays blank. The fixed installer copies gh-pages as is.
+if "../static/user-front/i18n" in (root / entry["file"]).read_text(encoding="utf-8", errors="replace"):
+    sys.exit(
+        f"user UI bundle {entry['file']} is corrupted by the old install_prebuilt.sh sed; "
+        "use a newer panel version (14.5.0b2 or later)"
+    )
+PY
+}
+
 # build_panel_user_ui <panel source dir> [--force]
 # Builds user_front into <dir>/hiddifypanel/static/user-front/ (same model as admin_v2).
 # Default: prebuilt gh-pages (safe on small VPS). Set HIDDIFY_USER_FRONT_FROM_SOURCE=1 to compile.
@@ -637,7 +677,9 @@ function build_panel_user_ui() {
     fi
     if [ "$force" != "--force" ] && [ -f "$out" ] &&
         [ -z "$(find "$ui/src" "$ui/index.html" "$ui/package-lock.json" "$ui/vite.config.ts" "$ui/public" -newer "$out" -print -quit 2>/dev/null)" ]; then
-        return 0
+        # A run that failed the check below leaves its files behind: "up to date" must not accept them
+        check_panel_user_ui "$src" && return 0
+        warning "The installed user UI is not usable: installing it again"
     fi
     update_progress "Building..." "Hiddify Panel user UI" 32
     local rc=0
@@ -655,6 +697,7 @@ function build_panel_user_ui() {
         # OOM / failed compile → still ship a working UI from gh-pages.
         if [ "$rc" != 0 ] && [ -f "$prebuilt_sh" ]; then
             warning "user_front source build failed; installing prebuilt gh-pages"
+            rc=0
             bash "$prebuilt_sh" || rc=$?
         fi
     elif [ -f "$prebuilt_sh" ]; then
@@ -664,6 +707,10 @@ function build_panel_user_ui() {
     fi
     if [ "$rc" != 0 ]; then
         error "Installing the user UI failed (see the output above)"
+        return 1
+    fi
+    if ! check_panel_user_ui "$src"; then
+        error "The user UI build is not usable"
         return 1
     fi
     success "User UI ready"
