@@ -58,6 +58,6 @@ services:
       - ./docker-data/redis_data:/data                # Persistent storage for Redis data
 
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "$$REDIS_PASSWORD", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       retries: 10
