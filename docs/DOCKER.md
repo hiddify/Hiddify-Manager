@@ -1,6 +1,6 @@
-# Docker install (experimental)
+# Docker install
 
-Docker support in Hiddify Manager is **experimental**. Prefer a bare-metal install (`bash <(curl https://i.hiddify.com/beta)`) for production until the items below are closed.
+Docker is a supported way to run Hiddify Manager. See the [step-by-step guide](https://hiddify.com/manager/installation-and-setup/Install-Hiddify-using-Docker/) on the site; this page has the technical details.
 
 ## Quick start (published image)
 
@@ -41,7 +41,7 @@ For remote MySQL/MariaDB or Redis servers instead of the built-in containers, se
 [EXTERNAL_DATABASE.md](EXTERNAL_DATABASE.md) (override file:
 `docker-compose.external-db.yml`).
 
-## Runtime limitations (not “stable” yet)
+## Runtime notes
 
 - Process model still uses a **python-systemctl** shim (not a dedicated container PID 1/supervisor).
 - The container uses **privileged + host network** because HAProxy/Xray/hiddify-core open many listener ports.
