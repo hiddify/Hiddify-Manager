@@ -1,16 +1,19 @@
 # WARP WireGuard helpers — source after scripts/common/utils.sh
-source /opt/hiddify-manager/services/warp/utils.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../utils.sh"
 
 function warp_wireguard_real_test() {
-    # curl 8.18 refuses ".5" ("expected a proper numerical parameter"): WARP looked broken every time
-    curl -s --interface warp --connect-timeout 3 --max-time 8 "http://ip-api.com?fields=message,country,org,query"
-    local error=$?
-    if [ "$error" = 0 ]; then
-        success "WARP is WORKING!"
-    else
-        info "WARP is not working (yet)"
-    fi
-    return $error
+    local tries="${1:-1}"
+    local delay="${WARP_TEST_SLEEP:-2}"
+    local i
+    for ((i = 1; i <= tries; i++)); do
+        if warp_fetch_trace >/dev/null; then
+            success "WARP is WORKING!"
+            return 0
+        fi
+        [ "$i" -lt "$tries" ] && sleep "$delay"
+    done
+    info "WARP is not working (yet)"
+    return 1
 }
 
 # wgcf writes "Address = 172.16.0.2/32, 2606:4700:...:91df/128": keep the IPv4 entry, drop the IPv6 one.
