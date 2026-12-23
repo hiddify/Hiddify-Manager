@@ -38,6 +38,12 @@ if [ ! -f services/panel/src/hiddifypanel/static/admin-v2/index.html ] ||
 fi
 uv pip install -e services/panel/src 
 
+# Logs must not fill the disk. No cron runs in the container: check the file logs from here. Every minute, as an error
+# loop (rpxy-l4 out of file descriptors) can write over 1 GB a minute.
+cp /opt/hiddify-manager/scripts/common/logrotate.conf /etc/logrotate.d/hiddify
+chmod 644 /etc/logrotate.d/hiddify
+( while true; do logrotate /etc/logrotate.d/hiddify || echo "WARNING: log rotation failed"; sleep 60; done ) &
+
 DO_NOT_INSTALL=true /opt/hiddify-manager/scripts/install.sh docker --no-gui $@
 /opt/hiddify-manager/scripts/status.sh --no-gui
 
