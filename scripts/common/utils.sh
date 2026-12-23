@@ -1353,10 +1353,63 @@ function reload_all_configs(){
     cat "$cfg"
 }
 
+# The ports the generated configs listen on, one per line.
+function generated_listen_ports() {
+    {
+        jq -r '.. | objects | .listen_port, .nat_traversal_port | numbers' "$HIDDIFY_GENERATED/hiddify-core.json"
+        jq -r '.inbounds[]?.port | numbers' "$HIDDIFY_GENERATED/xray.json"
+        grep -E '^[[:space:]]*bind[[:space:]]' "$HIDDIFY_GENERATED/haproxy.cfg" | grep -oE ':[0-9]+' | tr -d ':'
+        # every public port: Mieru's ranges, WireGuard, ...
+        sed -nE 's/^allow_port "(tcp|udp)" ([0-9]+).*/\2/p' "$HIDDIFY_GENERATED/firewall.sh"
+    } 2>/dev/null | sort -nu
+}
+
+# Keep Linux from giving the ports our services listen on to outgoing connections (it picks those from
+# ip_local_port_range, 32768-60999, where many of our ports are): one that holds the port of a proxy makes
+# hiddify-core or xray exit with "address already in use", and every proxy is down until it ends.
+# Kept in sysctl.d for the next boot. Ports the admin reserved are kept too.
+function reserve_listen_ports() {
+    local conf="${HIDDIFY_PORTS_SYSCTL:-/etc/sysctl.d/hiddify-ports.conf}" key=net.ipv4.ip_local_reserved_ports
+    local first last current ours others ports
+    read -r first last < <(sysctl -n net.ipv4.ip_local_port_range 2>/dev/null)
+    [ -n "$last" ] || return 0
+    ports=$(generated_listen_ports | awk -v a="$first" -v b="$last" '$1 >= a && $1 <= b')
+    [ -n "$ports" ] || return 0 # no config was rendered: leave it as it is
+    # What is reserved now and is not ours from the last time: the kernel shows ports in a row as a range
+    ours=$(sed -nE 's/^# ours: //p' "$conf" 2>/dev/null | tr ',' '\n')
+    current=$(sysctl -n "$key" 2>/dev/null | tr ',' '\n' | awk -F- 'NF { for (p = $1; p <= ($2 ? $2 : $1); p++) print p }')
+    others=$(grep -vxF -f <(printf '%s\n' "${ours:-none}") <<<"$current")
+    ours=$(paste -sd, <<<"$ports")
+    ports=$(printf '%s\n' "$others" "$ports" | grep . | sort -nu | paste -sd,)
+    printf '# Written by hiddify-manager (reserve_listen_ports in scripts/common/utils.sh)\n# ours: %s\n%s = %s\n' "$ours" "$key" "$ports" >"$conf" 2>/dev/null
+    # A container may not be allowed to change it: the services run without it, as before
+    sysctl -q -w "$key=$ports" >/dev/null 2>&1 || true
+}
+
+# Who else on this server has the IKEv2 ports (strongSwan, Libreswan, ...), as "<port> <program>" lines for the panel: it
+# then leaves its IKEv2 proxy out, since hiddify-core does not start at all when it cannot bind a port. The panel cannot
+# see the programs of other users itself.
+function write_foreign_udp_ports() {
+    local port
+    mkdir -p "$HIDDIFY_GENERATED"
+    for port in 500 4500; do
+        ss -Hlnup "sport = :$port" 2>/dev/null | grep -v '"hiddify-core"' |
+            sed -nE "s/.*users:\(\(\"([^\"]+)\".*/$port \1/p; t; s/.*/$port ?/p" | head -1
+    done >"$HIDDIFY_GENERATED/foreign-udp-ports"
+    chown "$USER:hiddify-common" "$HIDDIFY_GENERATED/foreign-udp-ports" 2>/dev/null
+    chmod 660 "$HIDDIFY_GENERATED/foreign-udp-ports"
+}
+
 # Render xray/hiddify-core/haproxy/dns_proxy configs into $HIDDIFY_GENERATED.
 # Prefers the running panel's HTTP API (no extra Python/module load); falls
 # back to the CLI (spawns its own interpreter) only if the panel isn't reachable.
 function dump_server_configs() {
+    write_foreign_udp_ports
+    render_server_configs "$@" || return
+    reserve_listen_ports # before the services start on the new ports
+}
+
+function render_server_configs() {
     # Optional comma-separated cores (xray,hiddify-core,wireguard,telemt). Empty means all.
     local cores="${1:-}"
     local query=""
