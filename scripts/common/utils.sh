@@ -1387,24 +1387,28 @@ function reserve_listen_ports() {
 }
 
 # Who else on this server has the IKEv2 ports (strongSwan, Libreswan, ...), as "<port> <program>" lines for the panel: it
-# then leaves its IKEv2 proxy out, since hiddify-core does not start at all when it cannot bind a port. The panel cannot
-# see the programs of other users itself.
-function write_foreign_udp_ports() {
-    local port
+# then leaves its IKEv2 proxy out (UDP), or only its TCP fallback, since hiddify-core does not start at all when it cannot
+# bind a port. The panel cannot see the programs of other users itself.
+function write_foreign_ports() {
+    local proto port file
     mkdir -p "$HIDDIFY_GENERATED"
-    for port in 500 4500; do
-        ss -Hlnup "sport = :$port" 2>/dev/null | grep -v '"hiddify-core"' |
-            sed -nE "s/.*users:\(\(\"([^\"]+)\".*/$port \1/p; t; s/.*/$port ?/p" | head -1
-    done >"$HIDDIFY_GENERATED/foreign-udp-ports"
-    chown "$USER:hiddify-common" "$HIDDIFY_GENERATED/foreign-udp-ports" 2>/dev/null
-    chmod 660 "$HIDDIFY_GENERATED/foreign-udp-ports"
+    for proto in udp tcp; do
+        file="$HIDDIFY_GENERATED/foreign-$proto-ports"
+        for port in 500 4500; do
+            [ "$proto" = tcp ] && [ "$port" = 500 ] && continue # IKEv2 over TCP has one port
+            ss -Hlnp "--$proto" "sport = :$port" 2>/dev/null | grep -v '"hiddify-core"' |
+                sed -nE "s/.*users:\(\(\"([^\"]+)\".*/$port \1/p; t; s/.*/$port ?/p" | head -1
+        done >"$file"
+        chown "$USER:hiddify-common" "$file" 2>/dev/null
+        chmod 660 "$file"
+    done
 }
 
 # Render xray/hiddify-core/haproxy/dns_proxy configs into $HIDDIFY_GENERATED.
 # Prefers the running panel's HTTP API (no extra Python/module load); falls
 # back to the CLI (spawns its own interpreter) only if the panel isn't reachable.
 function dump_server_configs() {
-    write_foreign_udp_ports
+    write_foreign_ports
     render_server_configs "$@" || return
     reserve_listen_ports # before the services start on the new ports
 }
