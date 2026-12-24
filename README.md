@@ -43,6 +43,8 @@ Hiddify Manager is a free and open-source anti-censorship panel that you install
 
 ## Quick install
 
+For a newly provisioned VPS, wait until SSH accepts a connection before running the installer. In these [VPS provisioning measurements](https://nocthost.com/deploy-time), the median Hetzner server reached running status in about 20 seconds and accepted a connection on its SSH port in about 35 seconds.
+
 You need a server (VPS) with **Ubuntu 22.04, 24.04 or 26.04** (amd64 or arm64), at least **1 GB RAM, 1 CPU core and 10 GB of storage**. Connect to the server over SSH and run:
 
 ```bash
