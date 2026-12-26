@@ -985,7 +985,7 @@ function check_hiddify_panel() {
             s=${s##*/}
             s=${s%%.*}
             for i in $(seq 1 10); do
-                if [[ "$(systemctl is-active "$s")" == "active" ]]; then
+                if [[ "$(systemctl is-active "$s")" =~ ^(active|reloading)$ ]]; then
                     break
                 else
                     if [ $i -eq 10 ]; then
