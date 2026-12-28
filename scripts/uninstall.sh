@@ -2,6 +2,8 @@
 cd /opt/hiddify-manager
 source /opt/hiddify-manager/scripts/common/utils.sh
 function main(){
+    # Purge deletes the WARP account files: give this server's place on the WARP+ key back first (5 devices at most)
+    [[ "$1" == "purge" ]] && bash services/warp/usque/release.sh purge
     # Every unit (also the template instances and WireGuard): stopped and disabled, so nothing comes back after a reboot
     for s in netdata hiddify-nginx $(hiddify_service_units); do
         systemctl kill "$s" 2>/dev/null

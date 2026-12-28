@@ -8,6 +8,7 @@ function ensure_warp_data_links() {
     local svc_dir="${2:-.}"
     local data="$HIDDIFY_DATA/services/warp/$kind"
     mkdir -p "$data"
+    chmod 700 "$data" # account keys and tokens
     local f src dst
     for f in wgcf-account.toml wgcf-account.toml.backup warp.conf wgcf-profile.conf config.json config.json.backup; do
         src="$svc_dir/$f"
@@ -25,19 +26,34 @@ function ensure_warp_data_links() {
 function warp_host_has_ipv6() {
     [ -d /proc/sys/net/ipv6 ] || return 1
     [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" = 1 ] && return 1
-    curl --connect-timeout 1 -s https://v6.ident.me/ >/dev/null 2>&1
+    # timeout: before curl 7.88 its own limits do not cover the name lookup
+    timeout 3 curl --connect-timeout 1 -s https://v6.ident.me/ >/dev/null 2>&1
 }
 
-# Fetch Cloudflare trace through the WARP interface and verify traffic actually
-# traverses WARP (warp=on or warp=plus). Falls back from www.cloudflare.com to 1.1.1.1.
+# curl through the WARP interface and nothing else ("if!": never a host name; no proxy of the environment).
+function warp_curl() {
+    timeout 6 curl -4 -sS --noproxy '*' --interface 'if!warp' "$@" 2>/dev/null
+}
+
+# Cloudflare's own view of a request through the WARP interface; fails unless it says that it came through WARP.
 function warp_fetch_trace() {
     local url trace
     for url in "https://www.cloudflare.com/cdn-cgi/trace" "https://1.1.1.1/cdn-cgi/trace"; do
-        if trace=$(curl -4 -fsS --interface warp --connect-timeout 3 --max-time 5 "$url" 2>/dev/null) &&
+        if trace=$(warp_curl -f --connect-timeout 2 --max-time 4 "$url") &&
             grep -qE '^warp=(on|plus)$' <<<"$trace"; then
             printf '%s\n' "$trace"
             return 0
         fi
     done
+    return 1
+}
+
+# Is the WARP interface up and working?
+function warp_real_test() {
+    if warp_fetch_trace >/dev/null; then
+        success "WARP is WORKING!"
+        return 0
+    fi
+    info "WARP is not working (yet)"
     return 1
 }

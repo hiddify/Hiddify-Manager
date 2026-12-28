@@ -1,462 +1,282 @@
 #!/bin/bash
-# Self-check for WARP usque health checks and account protection:
-#   bash services/warp/usque/test_utils.sh
-set -euo pipefail
+# Self-check of the WARP (usque) scripts: the real daemon.sh and run.sh with a fake Cloudflare, usque, systemctl, ip and
+# curl. Touches nothing outside a temp folder: bash services/warp/usque/test_utils.sh [part of a test's name]
+set -u
+SRC="$(cd "$(dirname -- "$0")/.." && pwd)"
+ONLY="${1:-}"
+R=$(mktemp -d) && [ -n "$R" ] || exit 1
+export R HIDDIFY_DATA="$R/data" WARP_POLL=0.1 WARP_WAIT_CONNECT=1 WARP_WAIT_TRAFFIC=1 WARP_CHECK_EVERY=1 WARP_CHECK_AGAIN=1 WARP_ASK_TIMEOUT=60 WARP_TUN=/dev/null WARP_SYS=/nonexistent WARP_SETTLE_AGAIN=4 WARP_API_AGAIN=3 WARP_UDP_AGAIN=6
+D="$HIDDIFY_DATA/services/warp/usque"
+C="$D/config.json"
+S="$R/services/warp/usque"
+trap '"$R/bin/systemctl" stop x; rm -rf "${R:?}"' EXIT
+mkdir -p "$R/bin" "$R/scripts/common" "$R/services" "$R/run"
+cp -r "$SRC" "$R/services/warp"
+sed -i "s#/opt/hiddify-manager#$R#g; s#/run/hiddify-warp#$R/run/w#g; s#/etc/systemd/system#$R/etc#g" "$R"/services/warp/*.sh "$S"/*.sh
 
-SCRIPT_DIR="$(cd "$(dirname -- "$0")" && pwd)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-PASS=0
-fail() {
-    echo "FAIL: $*" >&2
-    exit 1
-}
-assert_eq() {
-    local actual="$1" expected="$2" msg="$3"
-    [ "$actual" = "$expected" ] || fail "$msg (expected='$expected', actual='$actual')"
-}
-assert_contains() {
-    local haystack="$1" needle="$2" msg="$3"
-    grep -qF -- "$needle" <<<"$haystack" || fail "$msg (missing '$needle' in: $haystack)"
-}
-assert_not_contains() {
-    local haystack="$1" needle="$2" msg="$3"
-    if grep -qF -- "$needle" <<<"$haystack"; then
-        fail "$msg (unexpected '$needle' in: $haystack)"
-    fi
-}
-ok() {
-    PASS=$((PASS + 1))
-    echo "ok $PASS - $1"
-}
-
-export HIDDIFY_DATA="$TMP/data"
-export WARP_TEST_SLEEP=0
-export WARP_RESTART_DELAY=0
-export WARP_CHANGE_IP_SLEEP=0
-export MOCK_DIR="$TMP/mock"
-BIN_DIR="$TMP/bin"
-SVC_DIR="$TMP/svc"
-mkdir -p "$BIN_DIR" "$SVC_DIR" "$MOCK_DIR" "$HIDDIFY_DATA/services/warp/usque" "$HIDDIFY_DATA/log"
-
-# Minimal helper stubs matching scripts/common/utils.sh
-info() { :; }
-success() { :; }
-warning() { :; }
-error() { echo "ERROR: $*" >&2; }
-hconfig() {
-    if [ "${1:-}" = "warp_plus_code" ] && [ -f "$MOCK_DIR/warp_plus_code" ]; then
-        cat "$MOCK_DIR/warp_plus_code"
-        return 0
-    fi
-    return 1
-}
-warp_in_use() { return 0; }
-unit_changed_since_start() { return 1; }
-
-# Stub system binaries in PATH
-cat >"$BIN_DIR/systemctl" <<'EOF'
+cat >"$R/scripts/common/utils.sh" <<'E'
+info() { echo "INFO $*"; }; success() { echo "SUCCESS $*"; }; warning() { echo "WARNING $*"; }; error() { echo "ERROR $*"; }
+hconfig() { [ -f "$R/hconfig.$1" ] && cat "$R/hconfig.$1"; }
+warp_in_use() { [ ! -f "$R/off" ]; }
+print_ip_place() { :; }
+lock_file() { mkdir -p "$R/locks"; echo "$R/locks/$1.lock"; }
+E
+cat >"$R/bin/systemctl" <<'E'
 #!/bin/bash
-echo "systemctl $*" >>"$MOCK_DIR/calls.log"
-exit 0
-EOF
-cat >"$BIN_DIR/ip" <<'EOF'
-#!/bin/bash
-exit 1
-EOF
-cat >"$BIN_DIR/realpath" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$1"
-EOF
-cat >"$BIN_DIR/curl" <<'EOF'
-#!/bin/bash
-echo "curl $*" >>"$MOCK_DIR/curl.log"
-url="${@: -1}"
-if [ -f "$MOCK_DIR/curl_script" ]; then
-    # shellcheck source=/dev/null
-    source "$MOCK_DIR/curl_script"
-    exit $?
-fi
-exit 1
-EOF
-chmod +x "$BIN_DIR/systemctl" "$BIN_DIR/ip" "$BIN_DIR/realpath" "$BIN_DIR/curl"
-export PATH="$BIN_DIR:$PATH"
-
-# Stub ./usque binary inside $SVC_DIR
-cat >"$SVC_DIR/usque" <<'EOF'
-#!/bin/bash
-echo "usque $*" >>"$MOCK_DIR/calls.log"
-cfg=""
-args=()
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -c) cfg="$2"; shift 2 ;;
-        *) args+=("$1"); shift ;;
-    esac
-done
-cmd="${args[0]:-}"
-sub="${args[1]:-}"
-if [ "$cmd" = "account" ] && [ "$sub" = "info" ]; then
-    if [ -f "$MOCK_DIR/account_info_rc" ]; then
-        exit "$(cat "$MOCK_DIR/account_info_rc")"
-    fi
-    if [ -f "$MOCK_DIR/account_info" ]; then
-        cat "$MOCK_DIR/account_info"
-        exit 0
-    fi
-    exit 1
-elif [ "$cmd" = "account" ] && [ "$sub" = "set" ]; then
-    echo "set:${args[2]:-}" >>"$MOCK_DIR/events.log"
-    [ -f "$MOCK_DIR/account_set_rc" ] && exit "$(cat "$MOCK_DIR/account_set_rc")"
-    exit 0
-elif [ "$cmd" = "account" ] && [ "$sub" = "reset" ]; then
-    id=$(cat "$cfg" 2>/dev/null || echo missing)
-    echo "reset:$id" >>"$MOCK_DIR/events.log"
-    exit 0
-elif [ "$cmd" = "register" ]; then
-    echo "register" >>"$MOCK_DIR/events.log"
-    if [ -f "$MOCK_DIR/register_rc" ] && [ "$(cat "$MOCK_DIR/register_rc")" != 0 ]; then
-        exit "$(cat "$MOCK_DIR/register_rc")"
-    fi
-    echo "new-account-id" >"$cfg"
-    exit 0
-elif [ "$cmd" = "enroll" ]; then
-    echo "enroll:${args[1]:-}" >>"$MOCK_DIR/events.log"
-    if [ "${args[1]:-}" = "-r" ]; then
-        [ -f "$MOCK_DIR/enroll_r_rc" ] && exit "$(cat "$MOCK_DIR/enroll_r_rc")"
-        exit 0
-    fi
-    [ -f "$MOCK_DIR/enroll_rc" ] && exit "$(cat "$MOCK_DIR/enroll_rc")"
-    exit 0
-fi
-exit 0
-EOF
-chmod +x "$SVC_DIR/usque"
-
-# Source the real helpers
-# shellcheck source=/dev/null
-source "$SCRIPT_DIR/utils.sh"
-# Override after sourcing so tests never touch /etc/systemd/system or /opt/hiddify-manager
-install_warp_usque_unit() { :; }
-
-reset_mocks() {
-    rm -f "$MOCK_DIR"/* "$HIDDIFY_DATA/services/warp/usque/config.json" \
-        "$HIDDIFY_DATA/services/warp/usque/config.json.backup" \
-        "$HIDDIFY_DATA/services/warp/usque"/.config.json.prev.* \
-        "$SVC_DIR/config.json" "$SVC_DIR/config.json.backup"
-    unset WARP_USQUE_BACKED_UP WARP_FORCE_RESET WARP_USQUE_SKIP_PLUS WARP_PLUS_CHANGED
+echo "systemctl $*" >>"$R/log"
+[ "$1" = is-active ] || { exec 8>"$R/systemctl.lock"; flock 8; } # one job at a time, as systemd
+alive() { [ -s "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; }
+start() {
+    alive && return
+    cd "$R/services/warp/usque" || exit 1
+    setsid ./daemon.sh >>"$R/data/log/warp.out.log" 2>>"$R/data/log/warp.err.log" </dev/null 8>&- 9>&- &
+    echo $! >"$R/pid"
 }
-
-# 1. warp_fetch_trace: warp=on, warp=plus, warp=off, fallback to 1.1.1.1
-reset_mocks
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-case "$url" in
-    *www.cloudflare.com*) printf 'ip=104.28.0.1\nwarp=on\ncolo=FRA\n' ;;
-    *) return 1 ;;
+stop() { alive && { kill -- "-$(cat "$R/pid")" 2>/dev/null; for _ in {1..50}; do alive || break; sleep 0.1; done; kill -9 -- "-$(cat "$R/pid")" 2>/dev/null; }; rm -f "$R/pid" "$R/up"; }
+case "$1 ${*: -1}" in
+"stop wg-quick@warp" | "disable "* | "enable "*) ;;
+"stop "*) stop ;;
+"start "*) start ;;
+"restart "*) stop; start ;;
+"is-active "*) alive ;;
 esac
-EOF
-out=$(warp_fetch_trace) || fail "warp_fetch_trace should succeed for warp=on"
-assert_contains "$out" "warp=on" "warp_fetch_trace output"
-
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-case "$url" in
-    *www.cloudflare.com*) printf 'ip=104.28.0.2\nwarp=plus\ncolo=AMS\n' ;;
-    *) return 1 ;;
-esac
-EOF
-out=$(warp_fetch_trace) || fail "warp_fetch_trace should succeed for warp=plus"
-assert_contains "$out" "warp=plus" "warp_fetch_trace plus output"
-
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-printf 'ip=1.2.3.4\nwarp=off\ncolo=FRA\n'
-EOF
-if warp_fetch_trace >/dev/null; then
-    fail "warp_fetch_trace must fail when warp=off"
-fi
-
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-case "$url" in
-    *www.cloudflare.com*) return 28 ;;
-    *1.1.1.1*) printf 'ip=104.28.0.3\nwarp=on\ncolo=CDG\n' ;;
-esac
-EOF
-out=$(warp_fetch_trace) || fail "warp_fetch_trace should fall back to 1.1.1.1"
-assert_contains "$out" "colo=CDG" "warp_fetch_trace fallback output"
-ok "warp_fetch_trace handles warp=on/plus/off and fallback to 1.1.1.1"
-
-# 2. warp_usque_real_test: transient failures then success; exhausted retries fail
-reset_mocks
-echo 0 >"$MOCK_DIR/count"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-n=$(( $(cat "$MOCK_DIR/count") + 1 ))
-echo "$n" >"$MOCK_DIR/count"
-if [ "$n" -le 4 ]; then
-    return 28
-fi
-printf 'ip=104.28.0.1\nwarp=plus\ncolo=FRA\n'
-EOF
-warp_usque_real_test 4 || fail "warp_usque_real_test should pass when 1.1.1.1 succeeds on try 2/4"
-echo 0 >"$MOCK_DIR/count"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-n=$(( $(cat "$MOCK_DIR/count") + 1 ))
-echo "$n" >"$MOCK_DIR/count"
-return 28
-EOF
-if warp_usque_real_test 3; then
-    fail "warp_usque_real_test should fail when retries are exhausted"
-fi
-assert_eq "$(cat "$MOCK_DIR/count")" "6" "3 tries x 2 URLs should invoke curl 6 times"
-ok "warp_usque_real_test retries transient failures and fails when exhausted"
-
-# 3. warp_usque_may_reset: missing, free, limited, team, unknown, WARP_FORCE_RESET=1
-reset_mocks
-warp_usque_may_reset "$SVC_DIR" || fail "should allow reset when config is missing"
-echo "old-id" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-printf 'Account ID:\tabc\nType:\tfree\n' >"$MOCK_DIR/account_info"
-warp_usque_may_reset "$SVC_DIR" || fail "should allow reset on free account"
-printf 'Account ID:\tabc\nType:\tlimited\n' >"$MOCK_DIR/account_info"
-if warp_usque_may_reset "$SVC_DIR"; then
-    fail "must block reset on limited (WARP+) account"
-fi
-printf 'Account ID:\tabc\nType:\tteam\n' >"$MOCK_DIR/account_info"
-if warp_usque_may_reset "$SVC_DIR"; then
-    fail "must block reset on team account"
-fi
-echo 1 >"$MOCK_DIR/account_info_rc"
-if warp_usque_may_reset "$SVC_DIR"; then
-    fail "must block reset when account type is unknown"
-fi
-WARP_FORCE_RESET=1 warp_usque_may_reset "$SVC_DIR" || fail "WARP_FORCE_RESET=1 must allow reset"
-ok "warp_usque_may_reset protects paid and unknown accounts"
-
-# 4. apply_warp_usque_plus: matching key skipped, differing key applied, empty/skip ignored
-reset_mocks
-echo "old-id" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-echo "KEY-1111-2222" >"$MOCK_DIR/warp_plus_code"
-printf 'Type:\tlimited\nLicence Key:\tKEY-1111-2222\n' >"$MOCK_DIR/account_info"
-apply_warp_usque_plus "$SVC_DIR" || fail "matching key should return 0"
-assert_eq "$WARP_PLUS_CHANGED" "0" "WARP_PLUS_CHANGED when key already applied"
-[ ! -f "$MOCK_DIR/events.log" ] || fail "account set must be skipped when key matches"
-
-printf 'Type:\tfree\nLicence Key:\tOTHER-KEY\n' >"$MOCK_DIR/account_info"
-apply_warp_usque_plus "$SVC_DIR" || fail "differing key should apply"
-assert_eq "$WARP_PLUS_CHANGED" "1" "WARP_PLUS_CHANGED when key applied"
-assert_contains "$(cat "$MOCK_DIR/events.log")" "set:KEY-1111-2222" "account set called with new key"
-
-rm -f "$MOCK_DIR/events.log" "$MOCK_DIR/warp_plus_code"
-apply_warp_usque_plus "$SVC_DIR" || fail "empty key should return 0"
-assert_eq "$WARP_PLUS_CHANGED" "0" "WARP_PLUS_CHANGED when key empty"
-[ ! -f "$MOCK_DIR/events.log" ] || fail "account set must not run when key empty"
-
-echo "KEY-1111-2222" >"$MOCK_DIR/warp_plus_code"
-WARP_USQUE_SKIP_PLUS=1 apply_warp_usque_plus "$SVC_DIR" || fail "skip flag should return 0"
-assert_eq "$WARP_PLUS_CHANGED" "0" "WARP_PLUS_CHANGED when WARP_USQUE_SKIP_PLUS=1"
-[ ! -f "$MOCK_DIR/events.log" ] || fail "account set must not run when WARP_USQUE_SKIP_PLUS=1"
-ok "apply_warp_usque_plus skips matching/empty keys and sets WARP_PLUS_CHANGED"
-
-# 5. reset_warp_usque_account: paid blocked; forced unbinds after register before set; failed register restores without unbind
-reset_mocks
-echo "paid-id" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-echo "KEY-PAID-1234" >"$MOCK_DIR/warp_plus_code"
-printf 'Type:\tlimited\nLicence Key:\tKEY-PAID-1234\n' >"$MOCK_DIR/account_info"
-if reset_warp_usque_account "$SVC_DIR"; then
-    fail "reset_warp_usque_account must refuse paid account without WARP_FORCE_RESET=1"
-fi
-assert_eq "$(cat "$HIDDIFY_DATA/services/warp/usque/config.json")" "paid-id" "paid config preserved"
-[ ! -f "$MOCK_DIR/events.log" ] || fail "no usque mutations allowed when reset refused"
-
-echo 1 >"$MOCK_DIR/register_rc"
-if WARP_FORCE_RESET=1 reset_warp_usque_account "$SVC_DIR"; then
-    fail "reset_warp_usque_account should fail when register fails"
-fi
-assert_eq "$(cat "$HIDDIFY_DATA/services/warp/usque/config.json")" "paid-id" "config restored after failed register"
-assert_not_contains "$(cat "$MOCK_DIR/events.log")" "reset:" "must not unbind old device when register fails"
-
-rm -f "$MOCK_DIR/register_rc" "$MOCK_DIR/events.log"
-unset WARP_USQUE_BACKED_UP
-# Force account info to show no key on the newly registered config so account set runs
-cat >"$MOCK_DIR/account_info" <<'EOF'
-Type:	free
-EOF
-WARP_FORCE_RESET=1 reset_warp_usque_account "$SVC_DIR" || fail "forced reset should succeed"
-events=$(tr '\n' ',' <"$MOCK_DIR/events.log")
-assert_eq "$events" "register,reset:paid-id,set:KEY-PAID-1234," "order must be register -> unbind old -> set key"
-assert_eq "$(cat "$HIDDIFY_DATA/services/warp/usque/config.json")" "new-account-id" "new config saved"
-ok "reset_warp_usque_account preserves on refusal/failure and unbinds in safe order"
-
-# 6. check_warp_usque_connection: recovers via enroll -r; fails cleanly on paid account without reset
-reset_mocks
-echo "paid-id" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-printf 'Type:\tlimited\nLicence Key:\tKEY-PAID\n' >"$MOCK_DIR/account_info"
-echo "KEY-PAID" >"$MOCK_DIR/warp_plus_code"
-echo 0 >"$MOCK_DIR/count"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-if [ -f "$MOCK_DIR/reenrolled" ]; then
-    printf 'ip=104.28.9.9\nwarp=plus\ncolo=FRA\n'
-    exit 0
-fi
-exit 28
-EOF
-# Mark reenrolled once enroll -r is invoked
-cat >"$SVC_DIR/usque" <<'EOF'
+exit
+E
+# The tunnel works when usque is up, the network allows its transport, and the device is alive
+cat >"$R/bin/curl" <<'E'
 #!/bin/bash
-cfg=""
-args=()
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -c) cfg="$2"; shift 2 ;;
-        *) args+=("$1"); shift ;;
-    esac
-done
-cmd="${args[0]:-}"
-sub="${args[1]:-}"
-if [ "$cmd" = "account" ] && [ "$sub" = "info" ]; then
-    cat "$MOCK_DIR/account_info"
-    exit 0
-elif [ "$cmd" = "register" ]; then
-    echo "register" >>"$MOCK_DIR/events.log"
-    echo "new-id" >"$cfg"
-    exit 0
-elif [ "$cmd" = "enroll" ]; then
-    echo "enroll:${args[1]:-}" >>"$MOCK_DIR/events.log"
-    if [ "${args[1]:-}" = "-r" ]; then
-        [ -f "$MOCK_DIR/enroll_r_rc" ] && exit "$(cat "$MOCK_DIR/enroll_r_rc")"
-        touch "$MOCK_DIR/reenrolled"
-    fi
-    exit 0
-fi
-exit 0
-EOF
-chmod +x "$SVC_DIR/usque"
-WARP_TEST_TRIES=2 check_warp_usque_connection "$SVC_DIR" || fail "should recover paid account via enroll -r"
-events=$(tr '\n' ',' <"$MOCK_DIR/events.log")
-assert_eq "$events" "enroll:,enroll:-r," "must recover via enroll -r without register"
-assert_eq "$(cat "$HIDDIFY_DATA/services/warp/usque/config.json")" "paid-id" "paid account kept"
-
-rm -f "$MOCK_DIR/events.log" "$MOCK_DIR/reenrolled"
-echo 1 >"$MOCK_DIR/enroll_r_rc"
-if WARP_TEST_TRIES=2 check_warp_usque_connection "$SVC_DIR"; then
-    fail "must fail when enroll -r also fails and account is paid"
-fi
-assert_not_contains "$(cat "$MOCK_DIR/events.log")" "register" "must not register over paid account"
-assert_eq "$(cat "$HIDDIFY_DATA/services/warp/usque/config.json")" "paid-id" "paid account still intact"
-ok "check_warp_usque_connection tries enroll -r before reset and keeps paid accounts"
-
-# 7. change_ip.sh: updates IP and unbinds old device; stops after WARP_CHANGE_IP_TRIES
-reset_mocks
-cat >"$TMP/common_utils.sh" <<'EOF'
-info() { :; }
-success() { :; }
-warning() { :; }
-error() { echo "ERROR: $*" >&2; }
-hconfig() { return 1; }
-EOF
-sed \
-    -e "s|/opt/hiddify-manager/scripts/common/utils.sh|$TMP/common_utils.sh|g" \
-    -e "s|/opt/hiddify-manager/services/warp/usque/utils.sh|$SCRIPT_DIR/utils.sh|g" \
-    "$SCRIPT_DIR/change_ip.sh" >"$SVC_DIR/change_ip.sh"
-cat >"$SVC_DIR/run.sh" <<'EOF'
+[[ "$*" == *v6.ident.me* ]] && { [ -f "$R/ipv6" ]; exit; }
+[[ "$*" == *"--interface if!warp"* ]] || { echo "ip=server"; exit; } # not through the tunnel
+[ -f "$R/up" ] && [ ! -f "$R/silent" ] || exit 7
+read -r transport id <"$R/up"
+[ -f "$R/block.$transport" ] && exit 28
+[ -f "$R/cf/$id" ] && [ ! -f "$R/cf/$id.dead" ] && [ ! -f "$R/half.$transport" ] || exit 28
+[ "$(cat "$R/half" 2>/dev/null || echo 0)" -le 0 ] || exit 28
+[[ "$*" == *"-o /dev/null"* ]] || printf 'ip=104.28.0.%s\nwarp=on\ncolo=FRA\n' "$([ -f "$R/same_ip" ] && echo 1 || echo "${id#dev}")"
+E
+cat >"$R/bin/ip" <<'E'
 #!/bin/bash
-echo "run:force=${WARP_FORCE_RESET:-}:full=${WARP_FULL_CHECK:-}" >>"$MOCK_DIR/events.log"
-exit 0
-EOF
-cat >"$SVC_DIR/usque" <<'EOF'
+case "$*" in
+"link show warp") [ -f "$R/up" ] ;;
+"link delete warp") echo "ip $*" >>"$R/log"; rm -f "$R/up" ;;
+esac
+E
+# Cloudflare: cf/<device> holds the device's key ("" = its own)
+cat >"$R/usque" <<'E'
 #!/bin/bash
-cfg=""
-args=()
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -c) cfg="$2"; shift 2 ;;
-        *) args+=("$1"); shift ;;
-    esac
-done
-cmd="${args[0]:-}"
-sub="${args[1]:-}"
-if [ "$cmd" = "register" ]; then
-    n=$(( $(cat "$MOCK_DIR/reg_n" 2>/dev/null || echo 0) + 1 ))
-    echo "$n" >"$MOCK_DIR/reg_n"
-    echo "register:$n" >>"$MOCK_DIR/events.log"
-    echo "acc-$n" >"$cfg"
-    exit 0
-elif [ "$cmd" = "account" ] && [ "$sub" = "reset" ]; then
-    echo "reset:$(cat "$cfg")" >>"$MOCK_DIR/events.log"
-    exit 0
-elif [ "$cmd" = "account" ] && [ "$sub" = "info" ]; then
-    printf 'Type:\tlimited\n'
-    exit 0
+if [ "$1" = nativetun ]; then
+    cfg=$3 transport=udp
+    [[ "$*" == *--http2* ]] && transport=tcp
+    id=$(jq -r .id "$cfg")
+    echo "tunnel $transport $id" >>"$R/log"
+    trap 'rm -f "$R/up"; exit' TERM
+    while :; do
+        if [ -f "$R/cf/$id" ] && [ ! -f "$R/cf/$id.dead" ]; then
+            if [ ! -f "$R/block.$transport" ]; then
+                echo "$transport $id" >"$R/up"
+                "$R/services/warp/usque/on-connect.sh"
+                break
+            fi
+        else
+            if [ -f "$R/block.$transport" ]; then :
+            elif [ $transport = udp ]; then echo "Failed to connect tunnel: Application error 0x57525003 (remote): registration-stale" >&2
+            else echo "Failed to connect tunnel: failed to dial connect-ip over HTTP/2: connect-ip: server responded with 403" >&2; fi
+        fi
+        sleep 0.1
+    done
+    while :; do sleep 0.1; [ -f "$R/crash" ] && { rm -f "$R/crash" "$R/up"; exit 1; }; done
 fi
+cfg=$2; shift 2
+echo "usque $1 ${2:-}" >>"$R/log"
+fail() { echo "Failed: $*" >&2; exit 1; }
+[ -e "$cfg" ] || echo "Config file not found: failed to open config file: open $cfg: no such file or directory" >&2
+[ "$1" = register ] || { [ -s "$cfg" ] && id=$(jq -r '.id // empty' "$cfg" 2>/dev/null) && [ -n "$id" ]; } || { echo "Config not loaded."; [ "$1" = enroll ] && exit 0; exit 1; }
+[ -f "$R/api_down" ] && fail "failed to send request"
+[ -f "$R/api_slow" ] && sleep 30
+[ "$1" = register ] || { [ -f "$R/cf/$id" ] && [ ! -f "$R/cf/$id.ghost" ]; } || fail "API errors: Registration not found"
+key=$(cat "$R/cf/$id" 2>/dev/null)
+case "$1 ${2:-}" in
+register*)
+    [ -f "$R/register_fails" ] && fail "API errors: Too many requests"
+    n=$(($(cat "$R/n") + 1)); echo $n >"$R/n"; : >"$R/cf/dev$n"; echo "Enrolling device key..." >&2
+    [ -f "$R/enroll_step_fails" ] && fail "failed to send request"
+    echo "{\"id\":\"dev$n\",\"access_token\":\"t\",\"private_key\":\"k\"}" >"$cfg" ;;
+"account info")
+    if [ "$key" = TEAM ]; then echo "Type:  team"; exit; fi
+    [ -n "$key" ] && echo "Type:  limited" || echo "Type:  free"
+    echo "Licence Key: ${key:-own-$id-$(cat "$R/cf/$id.own" 2>/dev/null)}" ;;
+"account set")
+    [ "$3" = -- ] && shift
+    [ -f "$R/set_busy" ] && fail "API errors: Too many requests"
+    [ "$3" = ownkey ] && [ -f "$R/own_no_answer" ] && fail "context deadline exceeded"
+    [ -f "$R/set_refused" ] && fail "API errors: Too many connected devices."
+    [ "$3" = badkey ] && : >"$R/cf/$id.dead"
+    echo "$3" >"$R/cf/$id"
+    [ -f "$R/outage_on_set" ] && touch "$R"/block.{udp,tcp}
+    [ -f "$R/set_no_answer" ] && fail "context deadline exceeded" ;;
+"account reset") # as usque 4.2.1: the empty answer of a success is an error to it
+    [ -f "$R/reset_refused" ] && fail "API errors: Too many requests"
+    [ "$id" = dev77 ] && fail "API errors: Invalid account"
+    [ "$key" = badkey ] && rm -f "$R/cf/$id.dead"
+    : >"$R/cf/$id"; echo $RANDOM$RANDOM >"$R/cf/$id.own"; echo "$id" >>"$R/freed"
+    fail "failed to parse error response: EOF" ;;
+enroll*) [ -f "$R/enroll_heals" ] && rm -f "$R/cf/$id.dead" ;;
+esac
 exit 0
-EOF
-chmod +x "$SVC_DIR/usque" "$SVC_DIR/run.sh" "$SVC_DIR/change_ip.sh"
-echo "acc-0" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-if [ -f "$MOCK_DIR/reg_n" ]; then
-    printf 'ip=104.28.0.2\nwarp=plus\ncolo=FRA\n'
-else
-    printf 'ip=104.28.0.1\nwarp=plus\ncolo=FRA\n'
-fi
-EOF
-out=$(WARP_CHANGE_IP_TRIES=3 bash "$SVC_DIR/change_ip.sh") || fail "change_ip.sh should succeed when IP changes"
-assert_contains "$out" "104.28.0.1" "old IP reported"
-assert_contains "$out" "104.28.0.2" "new IP reported"
-events=$(tr '\n' ',' <"$MOCK_DIR/events.log")
-assert_eq "$events" "register:1,reset:acc-0,run:force=0:full=1," "change_ip unbinds old device and clears WARP_FORCE_RESET for run.sh"
+E
+chmod +x "$R"/bin/* "$R/usque" "$S"/*.sh
+printf 'cp "%s" ./usque\necho installed >>"%s"\n' "$R/usque" "$R/log" >"$S/install.sh"
+export PATH="$R/bin:$PATH"
 
-# Same IP every time: must stop after WARP_CHANGE_IP_TRIES=3
-rm -f "$MOCK_DIR/events.log" "$MOCK_DIR/reg_n"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-printf 'ip=104.28.0.1\nwarp=plus\ncolo=FRA\n'
-EOF
-if WARP_CHANGE_IP_TRIES=3 bash "$SVC_DIR/change_ip.sh" >/dev/null 2>&1; then
-    fail "change_ip.sh must fail when IP never changes"
-fi
-assert_eq "$(cat "$MOCK_DIR/reg_n")" "3" "change_ip.sh must stop after WARP_CHANGE_IP_TRIES"
-ok "change_ip.sh unbinds old device and stops after bounded retries"
+N=0 T='' SKIP=
+new() { # a server without WARP yet
+    T="$1" SKIP=
+    [[ "$T" == *"$ONLY"* ]] || { SKIP=1; return; }
+    systemctl stop x
+    rm -rf "${R:?}"/{data,cf,old,etc,run,off,log,freed,up,api_down,api_slow,register_fails,set_refused,set_no_answer,reset_refused,set_busy,own_no_answer,ipv6,enroll_heals,outage_on_set,enroll_step_fails,same_ip,silent,crash,half} "${R:?}"/half.* "${R:?}"/block.* "$S"/config.json*
+    mkdir -p "$D" "$R/cf" "$R/etc" "$R/run" "$HIDDIFY_DATA/log"
+    cp "$R/usque" "$S/usque"
+    echo 0 >"$R/n"; : >"$R/log"; : >"$R/freed"; : >"$HIDDIFY_DATA/log/warp.err.log"
+    key ""
+}
+run() { [ -n "$SKIP" ] && return; [ $# -gt 0 ] || set -- run.sh; out=$(cd "$S" && bash "$@" 2>&1); rc=$?; }
+ok() { # ok "what" command...
+    [ -n "$SKIP" ] && return
+    local what="$1"; shift
+    "$@" && { N=$((N + 1)); return; }
+    echo "FAIL [$T] $what"; echo "$out" | sed 's/^/    /'; echo "--- service"; tail -25 "$HIDDIFY_DATA/log/warp.out.log" | sed 's/^/    /'; tail -8 "$R/log" | sed 's/^/    /'; exit 1
+}
+soon() { for _ in {1..200}; do "$@" && return 0; sleep 0.1; done; return 1; }
+do_() { [ -n "$SKIP" ] || eval "$1"; }
+key() { [ -n "$SKIP" ] || echo "$1" >"$R/hconfig.warp_plus_code"; }
+regs() { [ "$(cat "$R/n")" = "$1" ]; }
+dev() { [ "$(jq -r .id "$C" 2>/dev/null)" = "$1" ]; }
+on() { [ "$(cat "$R/cf/$1")" = "$2" ]; }
+freed() { grep -qx "$1" "$R/freed"; }
+said() { grep -q -- "$1" <<<"$out"; }
+tunnels() { [ "$(grep -c '^tunnel' "$R/log")" = "$1" ]; }
+works() { "$R/bin/curl" --interface 'if!warp' >/dev/null; }
+over() { grep -q "^$1 " "$R/up" 2>/dev/null; }
+uses() { grep -q "$1" "$R/up" 2>/dev/null; }
+state() { [ "$(cat "$R/run/w/state" 2>/dev/null)" = "$1" ]; }
+not() { ! "$@"; }
+file() { [ -e "$D/$1" ]; }
+kept() { cat "$D"/kept/*.json 2>/dev/null | grep -q "$1"; }
+none() { ! compgen -G "$D/$1" >/dev/null; }
+clear_log() { do_ ': >"$R/log"'; }
+# config.json-like file for device $1
+account() { echo "{\"id\":\"$1\",\"access_token\":\"t\",\"private_key\":\"k\"}"; }
 
-# 8. status.sh: uses cdn-cgi/trace via warp, queries ip-api.com directly, survives ip-api failure
-reset_mocks
-echo "acc-1" >"$HIDDIFY_DATA/services/warp/usque/config.json"
-printf 'Account ID:\tacc-1\nType:\tlimited\n' >"$MOCK_DIR/account_info"
-sed \
-    -e "s|/opt/hiddify-manager/scripts/common/utils.sh|$TMP/common_utils.sh|g" \
-    -e "s|/opt/hiddify-manager/services/warp/usque/utils.sh|$SCRIPT_DIR/utils.sh|g" \
-    -e "s|/opt/hiddify-manager/data/log/|$HIDDIFY_DATA/log/|g" \
-    "$SCRIPT_DIR/status.sh" >"$SVC_DIR/status.sh"
-chmod +x "$SVC_DIR/status.sh"
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-case "$url" in
-    *cdn-cgi/trace*)
-        printf 'ip=104.28.10.20\nwarp=plus\ncolo=FRA\n'
-        ;;
-    *ip-api.com/line/104.28.10.20*)
-        for a in "$@"; do
-            [ "$a" = "--interface" ] && exit 99
-        done
-        printf 'success\nGermany\nFrankfurt\nCloudflare, Inc.\n'
-        ;;
-    *) exit 1 ;;
-esac
-EOF
-out=$(bash "$SVC_DIR/status.sh") || fail "status.sh should succeed"
-assert_contains "$out" "warp=plus" "status shows warp state"
-assert_contains "$out" "colo=FRA" "status shows colo"
-assert_contains "$out" "ip=104.28.10.20" "status shows ip"
-assert_contains "$out" "Germany" "status shows country from direct ip-api lookup"
-assert_contains "$out" "Frankfurt" "status shows city from direct ip-api lookup"
-assert_contains "$out" "Cloudflare, Inc." "status shows org from direct ip-api lookup"
+new "fresh install"; run
+ok "exit 0" test "${rc:-0}" = 0; ok "one account" regs 1; ok "works" works; ok "says so" said "WARP is WORKING"; ok "no warning" not said WARNING
+run; ok "second Apply: same account" regs 1; ok "tunnel left alone" tunnels 1
 
-# ip-api.com fails: warp/colo/ip still displayed
-cat >"$MOCK_DIR/curl_script" <<'EOF'
-case "$url" in
-    *cdn-cgi/trace*) printf 'ip=104.28.10.20\nwarp=on\ncolo=AMS\n' ;;
-    *ip-api.com*) exit 28 ;;
-esac
-EOF
-out=$(bash "$SVC_DIR/status.sh") || fail "status.sh should succeed even if ip-api fails"
-assert_contains "$out" "warp=on" "status still shows warp when ip-api fails"
-assert_contains "$out" "colo=AMS" "status still shows colo when ip-api fails"
-assert_contains "$out" "ip=104.28.10.20" "status still shows ip when ip-api fails"
-ok "status.sh uses trace through WARP and direct ip-api lookup"
+new "usque was never installed"; do_ 'rm "$S/usque"'; run; ok "installed" grep -q installed "$R/log"; ok "works" works
 
-echo "ALL $PASS TESTS PASSED"
+new "UDP blocked"; do_ 'touch "$R/block.udp"'; run; ok "one account" regs 1; ok "over TCP" over tcp; ok "no warning" not said WARNING
+
+new "UDP gets blocked later"; run; do_ 'touch "$R/block.udp"'; ok "TCP by itself" soon over tcp; ok "works" works; ok "same account" regs 1
+
+new "network blocked, then back"; do_ 'touch "$R"/block.{udp,tcp}'; run; ok "exit 0" test "${rc:-0}" = 0; ok "warning" said "WARNING WARP cannot connect"; ok "one account" regs 1
+run; run; ok "still at most one more account" test "$(cat "$R/n" 2>/dev/null || echo 0)" -le 2; do_ 'rm "$R"/block.*'; ok "back by itself" soon works; ok "state" soon state up
+
+new "connections without traffic"; do_ 'echo 1 >"$R/half"; (sleep 3; rm -f "$R/half") &'; run; ok "works in the end" soon works; ok "same account" regs 1
+new "UDP carries nothing"; do_ 'touch "$R/half.udp"'; run; ok "over TCP" over tcp; ok "same account" regs 1
+new "traffic stops"; run; clear_log; do_ 'touch "$R/silent"; sleep 14; rm "$R/silent"'; ok "connected again" soon works; ok "new tunnel" not tunnels 0; ok "same account" regs 1
+new "usque crashes"; run; do_ 'touch "$R/crash"'; ok "started again" soon works; ok "same account" regs 1
+
+new "API down, tunnel fine"; run; do_ 'touch "$R/api_down"; systemctl restart x'; run; ok "works" works; ok "same account" dev dev1; ok "no warning" not said WARNING
+new "API down, first install"; do_ 'touch "$R/api_down"'; run; ok "exit 0" test "${rc:-0}" = 0; ok "says why" said "did not register"; do_ 'rm "$R/api_down"'; ok "by itself later" soon works
+new "registration refused"; do_ 'touch "$R/register_fails"'; run; ok "says why" said "Too many requests"; do_ 'rm "$R/register_fails"'; run; ok "works" works
+
+new "blank account file"; run; do_ 'systemctl stop x; printf "\n" >"$C"'; run; ok "new account" dev dev2; ok "works" works
+new "unreadable account file"; run; do_ 'systemctl stop x; echo "{\"id\": oops" >"$C"'; run; ok "new account" dev dev2; ok "the file is kept" grep -q oops "$D"/kept/*.json
+new "only the backup is left"; run; do_ 'systemctl stop x; mv "$C" "$C.backup"'; run; ok "used" dev dev1; ok "no new account" regs 1
+new "device unknown to Cloudflare"; run; do_ 'rm "$R/cf/dev1"; systemctl restart x'; run; ok "new account" dev dev2; ok "works" works; run; ok "kept" regs 2
+new "dead free account"; run; do_ 'touch "$R/cf/dev1.dead"'; ok "replaced by itself" soon dev dev2; ok "works" soon works; do_ 'sleep 1; touch "$R"/cf/dev{2,3,4}.dead'; ok "tried once more" soon regs 3; run; do_ 'sleep 3'; ok "three a day at most" regs 3; ok "account kept" dev dev2
+new "stale registration"; run; do_ 'touch "$R/cf/dev1.dead" "$R/enroll_heals"; rm "$R/up"'; ok "works" soon works; ok "same account" regs 1
+new "registration breaks off half way"; do_ 'touch "$R/enroll_step_fails"'; run; run; run; run; run; ok "counted" regs 3
+
+new "WARP+ key"; key goodkey; run; ok "applied" on dev1 goodkey; ok "works" works; clear_log
+run; ok "not sent again" not grep -q "account set" "$R/log"; ok "tunnel left alone" tunnels 0
+key otherkey; run; ok "key changed" on dev1 otherkey; ok "same account" regs 1
+clear_log; key ""; run; ok "key removed: off the key" freed dev1; ok "tunnel left alone" tunnels 0; ok "says so" said "was taken off"; ok "works" works; ok "nothing left" none "replaced/*.json"
+clear_log; run; ok "Cloudflare not asked any more" not grep -q usque "$R/log"
+
+new "key with a dash in front"; key -k-; run; ok "applied" on dev1 -k-
+new "key refused"; do_ 'touch "$R/set_refused"'; key goodkey; run; ok "says why" said "Too many connected devices"; ok "works" works; ok "one account" regs 1
+new "key that breaks WARP"; key badkey; run; ok "works without it" soon works; ok "says so" said "does not connect with this"; ok "off the key" freed dev1; run; ok "not tried again" on dev1 ""; do_ 'sed -i "s/ .*/ 9999999999/" "$D/plus_bad"'; key goodkey; run; ok "another key" on dev1 goodkey
+new "key that breaks WARP and cannot be taken off"; do_ 'touch "$R/reset_refused"'; key badkey; run; ok "works" soon works; ok "new account" dev dev2; ok "waits to be freed" not none "replaced/*.json"; do_ 'rm "$R/reset_refused"'; run; ok "freed" freed dev1; ok "gone" none "replaced/*.json"
+new "outage right after the key was set"; run; key goodkey; do_ 'touch "$R/outage_on_set"'; run; ok "same account" dev dev1; do_ 'rm "$R"/block.* "$R/outage_on_set"'; ok "back" soon works; run; ok "with the key" on dev1 goodkey; ok "not marked bad" none plus_bad
+new "outage on a WARP+ server"; key goodkey; run; do_ 'touch "$R"/block.{udp,tcp}'; ok "down" soon state down; run; ok "key stays" on dev1 goodkey; do_ 'rm "$R"/block.*'; ok "back" soon works; ok "same account" dev dev1
+new "no answer to the key"; run; key goodkey; do_ 'touch "$R/set_no_answer"'; run; ok "not called refused" not said "not accepted"; do_ 'rm "$R/set_no_answer"'; clear_log; run; ok "tunnel started with it" tunnels 1; clear_log; run; ok "once" tunnels 0
+new "WARP+ device that stops working"; key goodkey; run; do_ 'touch "$R/cf/dev1.dead"; rm -f "$R/up"'; ok "new account" soon dev dev2; ok "works" soon works; ok "key moves" soon on dev2 goodkey; ok "place freed" soon freed dev1; ok "not marked bad" none plus_bad
+new "device unknown to Cloudflare, but its tunnel works"; run; do_ ': >"$R/cf/dev1.ghost"'; run; ok "left alone" dev dev1; key goodkey; run; ok "new account for the key" on dev2 goodkey; ok "works" works; ok "state" state up
+new "place cannot be freed at once"; key goodkey; run; do_ 'touch "$R/reset_refused"'; run change_ip.sh; ok "kept for later" not none "replaced/*.json"; do_ 'rm "$R/reset_refused"'; run; ok "freed" freed dev1
+new "one place can never be freed"; key goodkey; run; do_ 'mkdir -p "$D/replaced"; for n in 77 78; do account dev$n >"$D/replaced/$n.json"; echo goodkey >"$R/cf/dev$n"; done'; run; ok "the next one is" freed dev78
+new "settings unreadable"; key goodkey; run; do_ 'rm "$R/hconfig.warp_plus_code"'; run; ok "key stays" on dev1 goodkey; ok "account stays" dev dev1
+
+new "upgrade from 14.2: the device is on the key"; do_ 'account dev50 >"$C"; echo goodkey >"$R/cf/dev50"; account dev51 >"$C.backup"; echo goodkey >"$R/cf/dev51"'; key goodkey; do_ 'touch "$R/off"'; run
+ok "backup freed" freed dev51; ok "in use: kept" not freed dev50; key ""; run; ok "key removed with WARP off: freed" freed dev50; do_ 'rm "$R/off"'; run; ok "works" works; ok "same account" dev dev50
+new "upgrade from 14.0: the WireGuard device is on the key"; do_ 'mkdir -p "$D/../wireguard"; printf "access_token = '"'t'"'\ndevice_id = '"'dev60'"'\nlicense_key = '"'goodkey'"'\nprivate_key = '"'k'"'\n" >"$D/../wireguard/wgcf-account.toml"; echo goodkey >"$R/cf/dev60"'; key goodkey; run; ok "freed" freed dev60; ok "once" none "replaced/*.json"
+new "seats full, one is our old backup"; do_ 'account dev51 >"$C.backup"; account dev1 >"$C"; echo 1 >"$R/n"; : >"$R/cf/dev1"; echo goodkey >"$R/cf/dev51"'; key goodkey; run; ok "freed first" freed dev51; ok "key applied" on dev1 goodkey
+
+new "the admin's own WARP+ account"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; run; ok "works" works; do_ 'touch "$R/cf/dev70.dead"; sleep 9'; ok "not replaced at once" dev dev70; ok "never taken off its key" on dev70 ownkey; do_ 'rm "$R/cf/dev70.dead"'; ok "back" soon works; run change_ip.sh; ok "kept" kept dev70; ok "still on its key" on dev70 ownkey
+new "the admin's own account stays dead"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"; export WARP_OWN_ACCOUNT_WAIT=5'; run; do_ 'touch "$R/cf/dev70.dead"'; ok "WARP works again" soon uses dev1; ok "kept" soon kept dev70; ok "still on its key" on dev70 ownkey; do_ 'unset WARP_OWN_ACCOUNT_WAIT'
+new "the panel's key on the admin's own account"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; key goodkey; run; ok "applied" on dev70 goodkey; key ""; run; ok "own key back" on dev70 ownkey; key badkey; run; ok "bad key: own key back" on dev70 ownkey; ok "works" soon works
+new "the admin's team account"; do_ 'account dev71 >"$C"; echo TEAM >"$R/cf/dev71"'; key goodkey; run; ok "key not sent" on dev71 TEAM; ok "says so" said "team account"; key ""; run; ok "left alone" on dev71 TEAM
+new "the admin puts another account file in place"; run; do_ 'account dev72 >"$C"; echo ownkey >"$R/cf/dev72"'; run; ok "used at once" uses dev72
+
+new "WARP off"; do_ 'touch "$R/off"'; run; ok "nothing registered" regs 0
+new "turned off and on"; key goodkey; run; do_ 'touch "$R/off"'; run; ok "stopped" not works; ok "place kept" on dev1 goodkey; ok "service gone" not systemctl is-active x; do_ 'rm "$R/off"'; run; ok "works" works; ok "same account" regs 1
+new "an interface of the admin called warp"; do_ 'touch "$R/off" "$R/up"'; run; ok "left alone" test -z "$SKIP" -a -e "$R/up"
+
+new "change IP"; key goodkey; run; run change_ip.sh; ok "exit 0" test "${rc:-0}" = 0; ok "new account" dev dev2; ok "key moved" on dev2 goodkey; ok "old place freed" freed dev1; ok "says so" said "has been updated"
+do_ 'touch "$R/same_ip"'; run change_ip.sh; ok "same IP: ends" test "${rc:-1}" = 1; ok "three tries" regs 5; ok "works" works; do_ 'rm "$R/same_ip"; touch "$R/register_fails"'; run change_ip.sh; ok "refused: ends" test "${rc:-1}" = 1; ok "still works" works
+
+new "interrupted while a new account takes over"; run; do_ 'systemctl stop x; mkdir -p "$D/replaced"; mv "$C" "$D/replaced/a.json"; account dev2 >"$D/spare.json"; : >"$R/cf/dev2"; echo 2 >"$R/n"'; run; ok "new one in use" dev dev2; ok "no other account" regs 2; ok "old one gone" none "replaced/*.json"
+new "a new account that could not be tried"; run; do_ 'rm "$D/registrations"; touch "$R/cf/dev1.dead" "$R"/block.{udp,tcp}'; ok "registered" soon file spare.json; ok "old one stays" dev dev1; do_ 'rm "$R"/block.*'; ok "used when the network is back" soon dev dev2; ok "no other account" regs 2; ok "works" soon works
+new "no answer when the old account is put away"; key goodkey; run; do_ 'systemctl stop x; mkdir -p "$D/replaced"; mv "$C" "$D/replaced/a.json"; account dev2 >"$C"; : >"$R/cf/dev2"; echo 2 >"$R/n"; touch "$R/api_down"'; run; ok "waits" not none "replaced/*.json"; do_ 'rm "$R/api_down"'; run; ok "freed" freed dev1; ok "gone" none "replaced/*.json"
+new "new version of the scripts"; run; clear_log; do_ 'echo "# new" >>"$S/daemon.sh"'; run; ok "started again" tunnels 1; run; ok "once" tunnels 1; do_ 'sed -i "$ d" "$S/daemon.sh"'
+new "two Applies at once"; do_ '(cd "$S"; bash run.sh >/dev/null 2>&1) &'; run; ok "one account" regs 1; ok "works" works
+new "silent API"; run; do_ 'touch "$R/api_slow"'; key goodkey; do_ 'export WARP_API_TIMEOUT=2; systemctl restart x'; run; ok "WARP works" works; do_ 'rm "$R/api_slow"; unset WARP_API_TIMEOUT'
+new "no TUN device"; do_ 'export WARP_TUN=/nonexistent'; run; ok "says so" said "TUN device"; ok "no account wasted" regs 0; do_ 'export WARP_TUN=/dev/null'
+
+new "old outage, healthy Apply"; run; do_ 'touch "$R"/block.{udp,tcp}'; ok "down" soon state down; do_ 'sleep 3; rm "$R"/block.*'; ok "back" soon state up; run; ok "no old warning" not said WARNING; ok "says so" said "WARP is WORKING"
+new "an Apply during the work for another one"; run; key badkey; do_ '(cd "$S"; WARP_ASK_TIMEOUT=2 bash run.sh >/dev/null 2>&1); echo goodkey >"$R/hconfig.warp_plus_code"'; run; ok "its key is set" on dev1 goodkey; ok "its own answer" not said "does not connect with this"
+new "change IP asked for and given up, then an Apply"; run; do_ 'touch "$R/same_ip"; (cd "$S"; WARP_ASK_TIMEOUT=1 bash change_ip.sh >/dev/null 2>&1)'; run; ok "its own answer" said "WARP is WORKING"; ok "no word of the IP" not said "same WARP IP"
+new "change IP while WARP is down"; run; do_ 'touch "$R/cf/dev1.dead"; for i in 1 2 3; do date +%s; done >"$D/registrations"'; ok "down" soon state down; run change_ip.sh; ok "exit 0" test "${rc:-0}" = 0; ok "new account" dev dev2; ok "works" works
+new "WARP turned off during change IP"; run; do_ 'touch "$R/register_fails" "$R/api_slow"; (sleep 1; touch "$R/off"; cd "$S"; bash disable.sh) >/dev/null 2>&1 &'; run change_ip.sh; ok "ends" test "${rc:-4}" -ge 1; ok "says so" said "turned off\|kept"
+new "key removed while WARP cannot connect"; key goodkey; run; do_ 'touch "$R"/block.{udp,tcp}'; ok "down" soon state down; key ""; run; ok "place freed" freed dev1
+new "key turned bad, registrations refused"; key goodkey; run; do_ 'echo badkey >"$R/cf/dev1"; : >"$R/cf/dev1.dead"; echo badkey >"$R/hconfig.warp_plus_code"; sed -n 1p "$D/plus_keys" >/dev/null; printf %s badkey | sha256sum | cut -c1-16 >>"$D/plus_keys"; touch "$R/register_fails"'; ok "off the key by itself" soon freed dev1; ok "works" soon works; ok "same account" dev dev1
+new "bad key again after its day"; do_ 'export WARP_KEY_AGAIN=7'; run; key goodkey; do_ 'echo "$(printf %s goodkey | sha256sum | cut -c1-16) $(date +%s)" >"$D/plus_bad"'; run; ok "left out" on dev1 ""; ok "back by itself" soon on dev1 goodkey; do_ 'unset WARP_KEY_AGAIN'
+new "own licence, outage right after the panel's key"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; run; key goodkey; do_ 'touch "$R/outage_on_set"'; run; do_ 'rm -f "$R"/block.* "$R/outage_on_set"'; ok "back" soon works; run; ok "panel's key" on dev70 goodkey; key ""; run; ok "own key back" on dev70 ownkey
+new "own account, change IP"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; run; run change_ip.sh; ok "told" said "Your own WARP account was replaced"; ok "kept" kept dev70
+new "own account, outage only"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"; export WARP_OWN_ACCOUNT_WAIT=2'; run; do_ 'touch "$R"/block.{udp,tcp}'; ok "down" soon state down; do_ 'sleep 12; rm "$R"/block.*'; ok "back" soon state up; ok "still the own account" dev dev70; do_ 'unset WARP_OWN_ACCOUNT_WAIT'
+new "own device replaced, its licence gets no answer"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; key goodkey; run; do_ 'touch "$R/own_no_answer"'; run change_ip.sh; run; ok "not deleted" not none "replaced/*.json"; do_ 'rm "$R/own_no_answer"'; run; ok "own key back" on dev70 ownkey; ok "kept" kept dev70
+new "panel's key removed, own licence gets no answer"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; key goodkey; run; do_ 'touch "$R/own_no_answer"'; key ""; run; do_ 'rm "$R/own_no_answer"'; ok "back by itself" soon on dev70 ownkey
+new "panel's key removed, too many questions"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; key goodkey; run; do_ 'touch "$R/set_busy"'; key ""; run; do_ 'rm "$R/set_busy"'; ok "back by itself" soon on dev70 ownkey
+new "key set, too many questions"; run; do_ 'touch "$R/set_busy"'; key goodkey; run; ok "not called refused" not said "not accepted"; do_ 'rm "$R/set_busy"'; ok "set by itself" soon on dev1 goodkey
+new "refused change of IP, then the device dies"; run; do_ 'touch "$R/register_fails"'; run change_ip.sh; do_ 'rm "$R/register_fails"; touch "$R/cf/dev1.dead"'; ok "replaced" soon dev dev2; ok "works" soon works
+new "TCP for a day"; do_ 'export WARP_TCP_FOR=8; touch "$R/block.udp"'; run; do_ 'sleep 9; rm "$R/block.udp"'; ok "UDP after it" soon over udp; do_ 'unset WARP_TCP_FOR'
+new "own account, change IP while WARP is down"; do_ 'account dev70 >"$C"; echo ownkey >"$R/cf/dev70"'; run; do_ 'touch "$R/cf/dev70.dead"'; ok "down" soon state down; run change_ip.sh; ok "told" said "Your own WARP account was replaced"; ok "kept" kept dev70
+new "own account in kept, its key typed into the panel"; run; do_ 'mkdir -p "$D/kept"; account dev70 >"$D/kept/a.json"; echo ownkey >"$R/cf/dev70"'; key ownkey; run; ok "its place freed" freed dev70; ok "key in use" on dev1 ownkey
+new "UDP refuses, TCP refuses: dead account"; do_ 'touch "$R/block.udp"'; run; do_ 'rm "$R/cf/dev1"'; ok "replaced" soon dev dev2; ok "works" soon works
+new "TCP after an outage"; run; do_ 'touch "$R/block.udp"'; ok "TCP" soon over tcp; do_ 'rm "$R/block.udp"'; ok "UDP again by itself" soon over udp
+new "UDP blocked for good"; do_ 'touch "$R/block.udp"'; run; do_ 'sleep 9'; clear_log; do_ 'sleep 8'; ok "TCP left alone" tunnels 0; ok "works" works
+new "key changed while WARP is off"; key goodkey; run; do_ 'touch "$R/off"'; run; key otherkey; run; ok "old key's place freed" freed dev1
+new "backup is a copy of the account in use"; do_ 'account dev50 >"$C"; cp "$C" "$C.backup"; echo goodkey >"$R/cf/dev50"; touch "$R/off"'; key goodkey; run; ok "stays on the key" on dev50 goodkey; ok "copy gone" not file config.json.backup
+new "usque missing, WARP off, key removed later"; do_ 'rm "$S/usque"; mkdir -p "$D/../wireguard"; printf "device_id = '"'dev60'"'\naccess_token = '"'t'"'\nprivate_key = '"'k'"'\nlicense_key = '"'goodkey'"'\n" >"$D/../wireguard/wgcf-account.toml"; echo goodkey >"$R/cf/dev60"; touch "$R/off"'; key goodkey; run; key ""; run; do_ 'rm "$R/off"'; run; ok "freed" freed dev60; ok "file gone" not file ../wireguard/wgcf-account.toml
+new "WireGuard device of version 12"; do_ 'mkdir -p "$R/old/other/warp/wireguard"; printf "device_id = '"'dev61'"'\naccess_token = '"'t'"'\nprivate_key = '"'k'"'\nlicense_key = '"'goodkey'"'\n" >"$R/old/other/warp/wireguard/wgcf-account.toml"; echo PrivateKey = x >"$R/old/other/warp/wireguard/wgcf-profile.conf"; echo goodkey >"$R/cf/dev61"; touch "$R/off"'; key goodkey; run; ok "freed" freed dev61; ok "its tunnel stopped" grep -q "stop wg-quick@warp" "$R/log"; clear_log; run; ok "once" not grep -q wg-quick "$R/log"
+new "disk full"; run; do_ 'systemctl stop x; rm -f "$D/registrations"; mkdir "$D/registrations"; touch "$R/cf/dev1.dead"; systemctl start x; sleep 8'; ok "nothing registered" regs 1
+new "download that never ends"; do_ 'rm "$S/usque"; cp "$S/install.sh" "$R/i"; echo "sleep 300" >"$S/install.sh"; sed -i "s/timeout 120/timeout 2/" "$S/run.sh"'; run; ok "says so" said "could not be downloaded"; do_ 'cp "$R/i" "$S/install.sh"; sed -i "s/timeout 2 /timeout 120 /" "$S/run.sh"'
+new "log of 14.2"; do_ 'echo "Licence Key:  abcd1234-efgh5678-ijkl9012" >"$HIDDIFY_DATA/log/warp.log"; touch "$R/off"'; run; ok "key hidden" not grep -q efgh "$HIDDIFY_DATA/log/warp.log"
+new "files with WARP off"; key goodkey; do_ 'account dev50 >"$C"; chmod 755 "$D"; touch "$R/off"'; run; ok "private" test "$(stat -c %a "$D" 2>/dev/null || echo 700)" = 700
+new "usque dies, slowly"; run; clear_log; do_ 'touch "$R/crash"; sleep 1'; ok "started again" soon tunnels 1; ok "works" soon works
+new "asked, but nothing changed"; run; run; run; ok "one tunnel" tunnels 1
+
+new "purge"; key goodkey; run; run release.sh purge; ok "place freed" freed dev1
+new "status"; key goodkey-1234; run; run status.sh; ok "key hidden" not said goodkey-1234; ok "shows the network" said '"warp": "on"'
+new "files"; key goodkey; run; ok "private" test "$(stat -c %a "$D" 2>/dev/null || echo 700)" = 700
+new "long logs"; run; do_ 'systemctl stop x; seq 7000 >"$HIDDIFY_DATA/log/warp.err.log"'; run; ok "shortened" soon eval 'test "$(wc -l <"$HIDDIFY_DATA/log/warp.err.log")" -lt 3100'
+echo "ok, $N checks"

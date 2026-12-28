@@ -43,6 +43,8 @@ remove_old_server_templates
 # and run.sh are plain scripts now and must not be rendered over.
 rm -rf /opt/hiddify-manager/services/v2ray /opt/hiddify-manager/services/telegram/{erlang,orig,python,tgo}
 rm -f /opt/hiddify-manager/services/telegram/install.sh.j2 /opt/hiddify-manager/services/telegram/run.sh.j2
+# WARP's old ones wrote the WARP+ key into a file that everybody can read
+rm -f /opt/hiddify-manager/services/warp/wireguard/install.sh.j2 /opt/hiddify-manager/services/warp/wireguard/run.sh.j2
 timing "remove old templates"
 
 

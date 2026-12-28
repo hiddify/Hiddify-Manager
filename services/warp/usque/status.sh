@@ -1,32 +1,26 @@
-cd "$(dirname -- "$0")"
+#!/bin/bash
+cd "$(dirname -- "$0")" || exit 1
 source /opt/hiddify-manager/scripts/common/utils.sh
 source /opt/hiddify-manager/services/warp/usque/utils.sh
+WARP_USQUE="$PWD/usque"
 
+# The panel's status page reads the "key": "value" lines (admin_v2 status-parse.ts)
 function main() {
-    local cfg trace warp_state warp_ip warp_colo geo status
-    cfg=$(warp_usque_config)
+    local trace
     info "- Warp Status (usque):"
-    if [ -x ./usque ] && [ -f "$cfg" ]; then
-        info "  - Account:"
-        ./usque -c "$cfg" account info 2>&1 | sed 's|^|\t|' || true
-    fi
     info "  - Network:"
     if trace=$(warp_fetch_trace); then
-        warp_state=$(awk -F= '/^warp=/{print $2; exit}' <<<"$trace")
-        warp_ip=$(awk -F= '/^ip=/{print $2; exit}' <<<"$trace")
-        warp_colo=$(awk -F= '/^colo=/{print $2; exit}' <<<"$trace")
-        [ -n "$warp_state" ] && echo "      warp=$warp_state"
-        [ -n "$warp_colo" ] && echo "      colo=$warp_colo"
-        [ -n "$warp_ip" ] && echo "      ip=$warp_ip"
-        if [[ "$warp_ip" =~ ^[0-9a-fA-F.:]+$ ]]; then
-            geo=$(curl -4 -fsS --connect-timeout 3 --max-time 5 "http://ip-api.com/line/${warp_ip}?fields=status,country,city,org" 2>/dev/null || true)
-            status=$(sed -n '1p' <<<"$geo")
-            if [ "$status" = "success" ]; then
-                sed -n '2,$p' <<<"$geo" | sed '/^$/d; s|^|      |'
-            fi
-        fi
+        sed -nE 's/^(warp|colo)=(.*)/      "\1": "\2"/p' <<<"$trace"
+        echo "      \"transport\": \"$(cat "$WARP_RUN/transport" 2>/dev/null)\""
+        print_ip_place "$(sed -n 's/^ip=//p' <<<"$trace")" | sed 's|^|      |'
     else
-        echo "      unavailable"
+        echo "      not connected"
+    fi
+    if [ -x "$WARP_USQUE" ] && [ -f "$WARP_CONFIG" ]; then
+        info "  - Account:"
+        # this log is pasted into public issues: the key stays hidden
+        WARP_API_TIMEOUT=4 warp_usque_run "$WARP_CONFIG" account info 2>&1 |
+            sed -E '/^Licen[cs]e Key:/ s/(: *)([^ ]{4}).*/\1\2.../; s|/reg/[^ "/]+|/reg/...|g; s|^|\t|'
     fi
 }
 

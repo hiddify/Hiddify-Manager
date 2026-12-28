@@ -4,7 +4,11 @@ source /opt/hiddify-manager/services/warp/usque/utils.sh
 ensure_warp_data_links usque "$(pwd)"
 
 version=""
-download_package usque usque.zip $version
+# packages.db (data/) outlives services/: force the download when the binary is gone, otherwise download_package says
+# "already downloaded" and there is no archive to unpack.
+force=""
+is_installed ./usque || force=force
+download_package usque usque.zip "$version" $force
 if [ "$?" == "0" ] || ! is_installed ./usque; then
     systemctl stop hiddify-warp.service >/dev/null 2>&1 || true
     install_package unzip
@@ -16,4 +20,4 @@ if [ "$?" == "0" ] || ! is_installed ./usque; then
     rm -rf usque.zip .usque_extract
     set_installed_version usque $version
 fi
-chmod +x usque run-instance.sh
+chmod +x usque daemon.sh on-connect.sh
