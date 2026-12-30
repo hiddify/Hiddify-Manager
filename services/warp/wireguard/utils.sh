@@ -1,17 +1,5 @@
 # WARP WireGuard helpers — source after scripts/common/utils.sh
-source /opt/hiddify-manager/services/warp/utils.sh
-
-function warp_wireguard_real_test() {
-    # curl 8.18 refuses ".5" ("expected a proper numerical parameter"): WARP looked broken every time
-    curl -s --interface warp --connect-timeout 3 --max-time 8 "http://ip-api.com?fields=message,country,org,query"
-    local error=$?
-    if [ "$error" = 0 ]; then
-        success "WARP is WORKING!"
-    else
-        info "WARP is not working (yet)"
-    fi
-    return $error
-}
+source "$(dirname -- "${BASH_SOURCE[0]}")/../utils.sh"
 
 # wgcf writes "Address = 172.16.0.2/32, 2606:4700:...:91df/128": keep the IPv4 entry, drop the IPv6 one.
 # wg-quick fails the whole interface with "ipv6: IPv6 is disabled on this device" otherwise.
@@ -119,12 +107,12 @@ function check_warp_wireguard_connection() {
     _restart_warp_wireguard
     echo "Starting WARP... checking real connectivity"
     sleep 2  # the first WireGuard handshake
-    if warp_wireguard_real_test; then
+    if warp_real_test; then
         return 0
     fi
     sleep 3
     echo "Checking real connectivity again"
-    if warp_wireguard_real_test; then
+    if warp_real_test; then
         return 0
     fi
     # Account still "valid" for wgcf update but dead on the wire — recreate and try once more.
@@ -134,5 +122,5 @@ function check_warp_wireguard_connection() {
     generate_warp_wireguard_config "$svc_dir" || return $?
     _restart_warp_wireguard
     sleep 2
-    warp_wireguard_real_test || return $?
+    warp_real_test || return $?
 }

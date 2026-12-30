@@ -23,7 +23,8 @@ function main(){
     echo "--------------------------------------------"
     info "- Global IP:"
     proxy_port=2000 # hiddify-core local socks5 port
-    curl -s -x socks://127.0.0.1:$proxy_port --connect-timeout 1 http://ip-api.com?fields=country,city,org,query | sed 's|^|  |; /[{}]/d'
+    global_ip=$(curl -s -x socks://127.0.0.1:$proxy_port --connect-timeout 3 --max-time 6 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p')
+    print_ip_place "$global_ip" | sed 's|^|  |'
     echo "--------------------------------------------"
     
     info "- Services Status:"

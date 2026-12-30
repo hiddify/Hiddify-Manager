@@ -1147,6 +1147,15 @@ function hconfig() {
     return 1
 }
 
+# An IP with its country, city and network, one "key": "value" per line: the panel's status page reads them
+# (admin_v2 status-parse.ts). Asked directly: ip-api.com does not answer some proxy / WARP exits.
+function print_ip_place() {
+    [[ "$1" =~ ^[0-9a-fA-F.:]+$ ]] || return 0
+    curl -fsS --connect-timeout 3 --max-time 5 "http://ip-api.com/json/$1?fields=country,city,org" 2>/dev/null |
+        jq -r 'to_entries[] | "\"\(.key)\": \"\(.value | tostring | gsub("\""; ""))\""' 2>/dev/null
+    echo "\"query\": \"$1\""
+}
+
 # Same rule as the panel's warp_may_route: WARP is on and warp_tos_accepted is the JSON boolean true.
 # A missing key (panel not migrated, or terms never accepted) is off.
 function warp_in_use() {
@@ -1330,7 +1339,8 @@ function hiddify-http-api(){
 }
 
 function is_valid_current_json() {
-    jq -e '(.chconfigs["0"] | type == "object") and (.domains | type == "array")' "$1" >/dev/null 2>&1
+    # the output, not the exit code: jq 1.6 ends with 0 on an empty file (disk full)
+    [ "$(jq '(.chconfigs["0"] | type == "object") and (.domains | type == "array")' "$1" 2>/dev/null)" = true ]
 }
 
 function reload_all_configs(){
