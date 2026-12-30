@@ -76,11 +76,11 @@ database: keep a backup (`data/backup`) when you work on migrations.
 
 ## Tests
 
-The panel's tests are in `services/panel/tests` (pytest). The panel's venv has no pytest; install it next to it, not into it:
+The panel's tests are in `services/panel/src/tests` (pytest). The panel's venv has no pytest; install it next to it, not into it:
 
 ```bash
 uv pip install --python /opt/hiddify-manager/.venv313/bin/python --target /tmp/pylib pytest
-cd /opt/hiddify-manager/services/panel
+cd /opt/hiddify-manager/services/panel/src
 PYTHONPATH=/tmp/pylib /opt/hiddify-manager/.venv313/bin/python -m pytest tests -p no:cacheprovider -q
 ```
 
