@@ -91,6 +91,7 @@ bash <(curl https://i.hiddify.com/release)
 - [راهنمای نصب](https://hiddify.com/fa/manager/installation-and-setup/guide/)
 - [آموزش تنظیم درست پنل](https://hiddify.com/fa/manager/configuration-and-advanced-settings/How-to-configure-Hiddify-panel-properly/)
 - [دامنه‌ها، CDN و کلادفلر](https://hiddify.com/fa/manager/domain-worker-cdn-and-tunneling/How-to-use-Cloudflare-CDN/)
+- [ساخت Swap برای سرور کم‌رم](swap-guide_fa.md)
 - [همه آموزش‌ها و ویدیوهای هیدیفای‌منیجر](https://hiddify.com/fa/manager/)
 
 </div>
