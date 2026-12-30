@@ -101,10 +101,10 @@ bash <(curl https://i.hiddify.com/release)
 Самый простой способ поддержать нас — поставить этому репозиторию звёздочку (⭐) вверху страницы.
 
 <div align=center>
-<a href="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history?repo_id=541755332" target="_blank" style="display: block" align="center">
+<a href="https://gitdebt.com/hiddify/Hiddify-Manager?ref=readme" target="_blank" style="display: block" align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history/thumbnail.png?repo_id=541755332&image_size=auto&color_scheme=dark" width="721" height="auto">
-    <img alt="Star History of hiddify/Hiddify-Manager" src="https://next.ossinsight.io/widgets/official/analyze-repo-stars-history/thumbnail.png?repo_id=541755332&image_size=auto&color_scheme=light" width="721" height="auto">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.gitdebt.com/api/repos/hiddify/Hiddify-Manager/chart.svg?theme=dark" width="721" height="auto">
+    <img alt="Star History of hiddify/Hiddify-Manager" src="https://api.gitdebt.com/api/repos/hiddify/Hiddify-Manager/chart.svg?theme=light" width="721" height="auto">
   </picture>
 </a>
 </div>
