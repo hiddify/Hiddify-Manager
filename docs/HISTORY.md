@@ -3,7 +3,532 @@
 
 ## (unreleased)
 
+### Fix
+
+* Traffic sizes are binary everywhere (1 TB = 1024 GB) [Hiddify-Official]
+
+  Profile names, the Telegram bot and the Clean IP upload size use 1024.
+  The limit in a profile name keeps its decimals (10.05GB no longer reads
+  105GB, 2000 GB reads 1.953TB, not 2TB). The Clean IP probe accepts
+  64 KiB and reads at most that much.
+
+  From #326 by @Hiddify-Official.
+
 ### Other
+
+* Fix(domains): mark and report a dead domain, and stop it slowing updates. [Hiddify-Official]
+
+  A domain whose name servers are gone held up building the configs for
+  minutes, and nobody was told about it.
+
+  - a name is looked up for 8 s at most, and all the domains at once
+  - the domains are checked in DNS every 30 minutes; a broken one is marked
+    on the Domains page at once, and told in the bell and in Telegram, as is
+    its recovery
+  - public DNS is asked when the server's own DNS fails or stays silent
+  - the IP4/IP6 part of a config name uses the last known addresses, and
+    does not change while a domain gives no answer
+  - tracebacks in the panel's output no longer show the values of variables
+
+  from #354 by @Hiddify-Official
+
+* Docs: describe the Cloud Agent development setup. [Cursor Agent]
+
+  Add Cursor Cloud instructions to AGENTS.md and ignore /.cache/, where
+  the installer scripts put their private Node.js. Say which parts belong
+  to the Cursor image and that the admin path is a secret. Fix the panel
+  tests' path in DEVELOPMENT.md (services/panel/src/tests).
+
+  From #5650 by @hiddify-com.
+
+* Fix(proxy): quote sec-ch-ua-platform like Chrome does. [Anton Bolshakov]
+
+  The header is a structured-header string, so Chrome sends it with the
+  quotes ("Windows"). The hiddify-core client template sent it bare, unlike
+  the sec-ch-ua line next to it.
+
+  The Xray client template had the same defect and is fixed too, with a
+  test that renders both templates.
+
+  from #45 by @blshkv
+
+* Fix(admin_v2): open the Telegram bot on t.me when no app takes the link. [PluS98]
+
+  The "Telegram Bot" menu item and the connect buttons only opened tg://,
+  which does nothing without a Telegram app. They now try the app first and
+  open the t.me page if the panel still has focus. The phone menu closes
+  after the item is used.
+
+  From #71 by @Plus98ir.
+
+* Fix(i18n): correct the Simplified Chinese translation. [k4m7v2pz]
+
+  Replace wrong machine translations (KCP, SingBox, Export, Status, parent and
+  child panels, ...), restore HTML tags that had been translated, and give a
+  text to settings that showed their key name. Language names keep their flags.
+
+  from #28 by @k4m7v2pz
+
+* Fix(panel): reject outbound geosite entries Xray does not have. [hiddify]
+
+  An entry such as geosite:google-cn passed the syntax check, was written into
+  the Xray routing and stopped Xray from starting. Outbound lists are now checked
+  against the shipped geosite.dat / geoip.dat on save, and unknown entries already
+  stored are left out of the generated config with a warning.
+
+* Chore: update services/panel/src. [hiddify]
+
+* Docs: add Persian swap guide for low-RAM servers. [alisadri5890]
+
+  From #4905 by @alisadri5890. The guide is formatted as markdown, renamed
+  to swap-guide_fa.md and linked from the Persian README. The commands are
+  made safe for small servers (2 GB swap, dd with a 1M block size, no
+  swapoff -a, no duplicate fstab line) and removal steps are added.
+
+* Merge pull request #5776 from Hiddify-Official/feat/core-6.2.1. [Hiddify]
+
+  chore(core): update hiddify-core to 6.2.1
+
+* Chore(core): update hiddify-core to 6.2.1. [Hiddify-Official]
+
+  Brings the sstp-server, ikev2-server and masque-server endpoints.
+
+* Merge pull request #5777 from Hiddify-Official/fix/reserve-listen-ports. [Hiddify]
+
+  fix(services): reserve the ports the services listen on
+
+* Fix(services): tell the panel who has TCP 4500 too. [Hiddify-Official]
+
+  IKEv2 can also listen there (hiddify/hiddifypanel#343). The panel leaves only its
+  TCP fallback out then; hiddify-core would not start at all.
+
+* Fix(services): reserve the ports the services listen on. [Hiddify-Official]
+
+  Linux gives outgoing connections the ports 32768-60999, where many of our
+  ports are. One that held the port of a proxy made hiddify-core exit with
+  "address already in use", and all its proxies were down until it ended.
+  The listen ports of the rendered configs are now reserved before the
+  services start (ip_local_reserved_ports), and at boot through sysctl.d.
+  Ports the admin reserved are kept.
+
+  Also write down which other program has UDP 500 or 4500, so that the
+  panel can leave its IKEv2 proxy out instead of breaking the core.
+
+* Merge pull request #5779 from RamiNoodle733/fix/docker-log-rotation. [Hiddify]
+
+  fix(docker): rotate the file logs so they cannot fill the disk
+
+* Fix(docker): rotate the file logs so they cannot fill the disk. [RamiNoodle733]
+
+  In Docker nothing bounded the logs under data/log, including rpxy-l4's: the
+  logrotate setup is skipped there, the image has no logrotate and no cron runs
+  in the container. Install logrotate and run the existing config every minute
+  from the container entrypoint: rpxy-l4 out of file descriptors can write over
+  1 GB a minute, too much for an hourly check.
+
+* Merge pull request #5786 from Hiddify-Official/fix/core-reload-turns. [Hiddify]
+
+  fix(hiddify-core): a reload waits until the core has started
+
+* Fix(hiddify-core): a reload waits until the core has started. [Hiddify-Official]
+
+  A SIGHUP that comes while hiddify-core still starts ends it, and every proxy is
+  down until systemd starts it again 5 seconds later. With a Tor outbound a start
+  takes seconds, so two changes close together were enough.
+
+  The unit's reload returns when the core listens again now, and waits for a
+  start that is on the way. systemd then runs one reload at a time, and makes one
+  of those asked for meanwhile, whoever asks.
+
+* Merge pull request #5788 from Hiddify-Official/fix/warp-false-errors. [Hiddify]
+
+  fix(warp): one service that keeps WARP working by itself
+
+* Fix(warp): one service that keeps WARP working by itself. [Hiddify-Official]
+
+  Apply and reinstall ended in "WARP (usque) ERROR" on servers where WARP was
+  fine, used up accounts and WARP+ places on the way, and WARP that really went
+  down stayed down until the next Apply.
+
+  daemon.sh, run by hiddify-warp.service, is now the only owner of the tunnel and
+  the account. It checks the tunnel every 30 seconds and connects again, over UDP
+  or TCP (MASQUE over HTTP/2). run.sh and change_ip.sh only ask it and print its
+  answer.
+
+  - A dead account is renewed or replaced without an Apply, three registrations a
+    day at most; a new account takes over only when it works.
+  - WARP+: whose a device is shows its licence, so replaced devices, removed and
+    changed keys, a purge and devices of older versions give their place back. A
+    key that breaks WARP is left out for a day.
+  - An account or licence that an admin set up by hand is kept.
+  - WARP that cannot connect is a warning: it no longer fails the install, which
+    restarted a Docker container in a loop.
+  - usque is installed when WARP is turned on after an install without it.
+  - The status log hides the WARP+ key and does not depend on ip-api.com;
+    IPv6-only servers connect.
+
+* Fix(warp): verify WARP via Cloudflare trace and protect paid accounts. [FarazGolshahii]
+
+* Merge branch 'dev' of github.com/hiddify/Hiddify-Manager. [hiddify]
+
+* Docs: fix typos in documentation (#5765) [Ari (Hamid) Zare]
+
+* Merge pull request #5774 from hiddify/docs/refresh-customize-docker-db. [Hiddify]
+
+  docs: point the proxy customising guide to the site, fix the Docker a…
+
+* Docs: Docker is no longer experimental. [lymanjre]
+
+* Docs: point the proxy customising guide to the site, fix the Docker and external database pages. [lymanjre]
+
+  - help_customize_proxies.md: the panel now has ready options for its three jobs; a short page that links to the maintained guide
+  - DOCKER.md: drop the Bridge profile (docker-compose.bridge.yml is not in the repository)
+  - EXTERNAL_DATABASE.md: services/panel/run.sh path; there is no 'hiddify apply-users' command
+
+* Chore: update services/panel/src. [hiddify]
+
+* Feat(warp): WARP per node, and a node can follow the parent's WARP again. [Hiddify-Official]
+
+  A node's WARP was always a copy of the parent's: accepting Cloudflare's
+  terms on the node answered 403 and saving warp_mode there had no effect.
+
+  A node still follows the parent's WARP until its super admin saves WARP
+  in the node's Settings. From then on (new hidden setting warp_node_own,
+  migration _v218) an import of the parent's outbounds keeps the node's
+  WARP. "Follow the parent's WARP" in Settings hands it back: it takes
+  only the parent's outbounds, at once, and says why when it cannot.
+
+  The parent's sync now only grants the WARP terms to a node and no longer
+  takes back an acceptance given on the node.
+
+  From #333 by @Hiddify-Official.
+
+* Fix(docker): make the redis healthcheck use the real password. [unknowndevQwQ]
+
+  The healthcheck ran redis-cli in exec form, so no shell expanded
+  REDIS_PASSWORD and the literal text was sent as the password. redis-cli
+  exits 0 on NOAUTH, so the container was reported healthy either way.
+  Run it through a shell and require PONG.
+
+  The redis-server command fix from the pull request is already in place.
+
+  from #5503 by @unknowndevQwQ
+
+* Chore: update services/panel/src. [hiddify]
+
+* Chore: update services/panel/src. [hiddify]
+
+* Fix(install): reject a corrupted or incomplete user UI bundle. [Morteza Bahmani]
+
+  The old install_prebuilt.sh (panel v14.2.0) corrupts the bundle with sed and
+  exits 0, so the install succeeded with a blank user page. Check the manifest,
+  entry JS and CSS after installing, and also when the build looks up to date,
+  so a broken one is installed again instead of being accepted on the next run.
+  A successful prebuilt fallback after a failed source build is no longer
+  reported as a failure.
+
+  From #5761 by @mortezabahmani.
+
+* Fix(custom-proxy): a new proxy gets the templates of its protocol, transport and TLS. [Hiddify-Official]
+
+  From #332 by @Hiddify-Official.
+
+  A new Trojan, WireGuard or WebSocket proxy was saved with the form's fixed
+  VLESS + TCP + TLS link and a server inbound without a protocol: it showed up
+  as "VLESS TCP TLS" and the server did not serve it. A new proxy now starts
+  from the built-in proxy with the same combination (POST
+  /custom-proxies/starter/), and validation warns about a server template
+  without an inbounds/endpoints block.
+
+  In IP and SNI gateway modes, which have no TLS field, the built-in's own TLS
+  is taken. REALITY Termination, which has no client configs, is not a starter,
+  and a late starter answer no longer undoes a later server core pick.
+
+* Fix(admin_v2): same gap above and below the phone menu in every browser. [Hiddify-Official]
+
+  The phone menu was 100lvh tall (the screen without the browser's bars), so
+  in Chrome on Android its bottom gap and round corners ran off the screen.
+  Size it from the visible screen (dvh) with one gap above and below, keeping
+  clear of the home indicator, navigation bar and Telegram's insets. The
+  desktop menu uses dvh too. Old browsers keep the vh height.
+
+  From #324 by @Hiddify-Official.
+
+* Fix(admin_v2): phone-safe traffic and number fields in Users. [Hiddify-Official]
+
+  Android keyboards send no keypress, so PrimeVue's InputNumber lost digits
+  in Chrome on phones. The user form, bulk create and "add limits" dialogs
+  now use TrafficInput and NumberStepper, and the Telegram id is a plain
+  numeric text field. An empty limit or package length is no longer saved as
+  0, unlimited shows as "Unlimited", and a late details request no longer
+  fills another user's form.
+
+  A typed or stepped-to 0 GB stays 0, a stray key typed inside a Telegram id
+  no longer cuts it, and the add form no longer stays on the loading
+  skeleton after closing a slow edit.
+
+  From #328 by @Hiddify-Official.
+
+* Fix(i18n): admin panel texts missing in 26 languages. [Hiddify-Official]
+
+  Translate the admin_v2 texts that had no translation, and move the
+  hardcoded English texts (IP info, install guide, Telegram prompt, SSH and
+  share-link errors) and the missing QR camera buttons into keys. Translate
+  the install guide for bn, ur and my too, and let the Telegram preview's
+  buttons wrap longer labels.
+
+  From #330 by @Hiddify-Official.
+
+* Fix(clean-ip): pick and cache clean IPs per operator, also for node domains. [Hiddify-Official]
+
+  From #331 by @Hiddify-Official.
+
+  - Subscription caches are keyed by the user's operator, so users no
+    longer get another operator's clean IP.
+  - The parent sends the user's operator to nodes, which otherwise picked
+    for the parent's address.
+  - The CDN IP field is read line by line; a range gives one address and a
+    field without a usable address falls back to the domain.
+
+* Fix(settings): saving a Telegram bot token no longer fails with "10" [Hiddify-Official]
+
+  vue-i18n reads a bare "@" as a linked message, so the "bot connected"
+  toast threw right after the settings were saved. Escape it in all
+  languages and add a test for it.
+
+  When the bot does not connect, Settings now says why and how to fix it,
+  with a "Try again" button: the panel reports the result for a token that
+  was sent again, not only for a changed one. The bot token is also removed
+  from the connection error before it is shown or logged.
+
+  The Telegram bot page had the same "@" error in three strings.
+
+  From #149 by @Hiddify-Official.
+
+* Fix(settings): cache settings per node so a saved switch no longer flips back. [Hiddify-Official]
+
+  hconfig(), get_hconfigs() and get_hconfigs_json() resolved the current
+  child inside the cached function, so the panel and its nodes shared one
+  cache entry. The child is now resolved before the cache is used, and the
+  client config builder keys its cache by child too.
+
+  Protocol switches are compared with the database on save, the page
+  reports a switch that was not saved and marks one whose proxies are all
+  off. Written settings are cleared again when the transaction ends, and
+  releasing a SAVEPOINT no longer clears or drops the pending cache clear.
+
+  From #329 by @Hiddify-Official.
+
+* Merge pull request #5762 from Hiddify-Official/fix/fresh-install-errors-warnings. [Hiddify]
+
+  fix(install): fresh-install errors and false ⚠/✗ in the install window
+
+* Fix(install): a crash-looping service shows red again; exact package-name lookups. [Hiddify-Official]
+
+  Review of this branch:
+  - get_pretty_service_status: a unit waiting to restart after a crash is also
+    "activating"; show it red as auto-restart instead of the new neutral colour
+  - restart.sh: stop polling and report red when the unit is in auto-restart, so a
+    short running moment of a crash loop is not reported green
+  - package_manager.sh: the packages.lock entry and the latest-version lookups match
+    the full name and version, not a prefix
+
+* Fix(install): only real problems are yellow or red in the install window. [Hiddify-Official]
+
+  The install progress window (cli_progress) counts every yellow line as a warning
+  and every red one as an error, so progress messages and expected states made
+  users think the panel was broken.
+
+  - info(): a cyan helper for progress, headings and expected states; warning() and
+    error() are only for real problems
+  - the panel links: http in magenta, self-signed in cyan (not red / yellow)
+  - status.sh / WARP status headings, Node.js / npm / swap progress, the wait for
+    a service, the dev-checkout note and WARP retries use info()
+  - a service that is activating / reloading is not shown red
+  - restart.sh: the old state is plain; the new one is compared exactly ("inactive"
+    matched *active*: the wait ended at once and a stop waited 10 s per service)
+  - real failures that were plain are coloured: failed config dumps, run_timed
+    failures, missing dns_proxy binaries
+
+* Fix(install): fresh-install review: no reload of a stopped core, one MySQL and core install. [Hiddify-Official]
+
+  - hiddify-core run.sh: reload-or-restart (a fresh install logged "hiddify-core.service
+    is not active, cannot reload"), no reload right after a restart onto a new binary,
+    the dead "ignoring hiddify-core test" branch removed
+  - hiddify-core install.sh: download again when the version is recorded but the
+    binary is missing (tar ran without an archive and failed on every install)
+  - scripts/install.sh: MySQL is retried only when its parallel step failed; the core
+    installed before the configs only runs in step 3 (it was installed twice)
+  - services/panel/install.sh: data/backup is handed to the panel too, with data/cert
+  - package_manager.sh: the installed version is looked up by the full package name;
+    the empty "Entry:" line is gone
+
+* Fix(install): hand data/cert to the panel before its first run on a fresh install. [Hiddify-Official]
+
+  The install starts by making data/cert, but on a fresh install the hiddify-panel
+  user does not exist yet, so the directory stays root's. The panel's first run
+  (services/panel/run.sh) then logs "certificates: <host>: can not write its files
+  (Permission denied)" for every domain until a later step fixes the owner.
+
+* Merge pull request #5763 from Hiddify-Official/fix/install-rerun-on-boot. [Hiddify]
+
+  fix(install): reboot/update no longer kill redis/MySQL or wipe data
+
+* Fix(install): a re-run on a working server (every boot and update) disturbs nothing. [Hiddify-Official]
+
+  Hiddify runs the whole install on every boot (cron @reboot) and update. Review for
+  steps that hurt a server that already works:
+  - hiddify_installer.sh: never rm -rf /opt/hiddify-manager when data/ is in it (an
+    interrupted update wiped the database, keys and backups); the hiddify-server
+    layout moves /opt/hiddify-server, not /opt/hiddify-config
+  - common install.sh: DNS is replaced only when the system resolvers fail and
+    the public resolver answers (at boot, before the network, it rewrote netplan)
+  - MySQL is not stopped / kill -9 swept when it runs on its current binary, unit
+    and my.cnf (it cut the start systemd was doing at boot, and every update)
+  - haproxy-awslc below the minimum is upgraded (install_package skipped it)
+  - WARP (usque): a working tunnel is kept; only the first account is backed up
+  - dns_proxy: waits up to 30 s for the default route before binding the router
+  - panel app.cfg is written aside and moved in; redis requirepass is only
+    rewritten when it differs (a starting panel / redis could see them missing)
+  - the speed-test file is only made when its size is wrong
+  - unit_changed_since_start: one helper for haproxy, MySQL and WARP
+
+* Fix(redis): the install no longer kill -9s Hiddify's own redis. [Hiddify-Official]
+
+  services/redis/install.sh ran `pkill -9 redis-server` to stop the distro's redis,
+  but Hiddify's redis has the same name: it was SIGKILLed on every boot (the
+  @reboot install) and every update, losing what it had not saved yet (usage
+  counters). Only redis-server processes outside hiddify-redis.service are killed
+  now. PIDFile moves from /var/run to /run (systemd warned on every reload).
+
+* Merge pull request #5764 from Hiddify-Official/fix/ip-default-cert. [Hiddify]
+
+  fix(haproxy): HAProxy always has its default certificate file
+
+* Fix(haproxy): HAProxy always has its default certificate file. [Hiddify-Official]
+
+  The panel now names data/cert/_default/default.crt as HAProxy's default-crt (the
+  certificate for clients without SNI, e.g. the panel opened by an IP). HAProxy
+  does not start when that file is missing, so ensure_default_cert.sh makes a
+  self-signed stand-in when it is missing or its key does not match: from
+  ensure_cert_dir (install, apply, HAProxy's run.sh) and the unit's ExecStartPre.
+  The panel replaces it with the real one.
+
+* Merge pull request #5759 from Hiddify-Official/fix/dns-proxy-docker-router. [Hiddify]
+
+  fix(dns_proxy): Slipstream starts; DNS router binds :53 in Docker
+
+* Fix(dns_proxy): Slipstream starts, and the DNS router binds :53 in Docker. [Hiddify-Official]
+
+  - slipstream-server exits 255 without a TLS certificate. install.sh now makes
+    one self-signed pair in services/dns_proxy/slipstream/certs (generated/ is
+    rewritten on every apply) and run-instance.sh passes --cert/--key.
+  - Docker runs units with a python systemctl that ignores
+    AmbientCapabilities=, so dnstm (User=dns_proxy) failed with
+    "listen udp :53: bind: permission denied". In Docker, install.sh gives the
+    binary cap_net_bind_service.
+  - In Docker, a router left running after an apply kept :53 with the old
+    routes and the new one failed. run.sh stops it before the restart.
+
+* Merge pull request #5731 from Hiddify-Official/fix/install-sequential-failures. [Hiddify]
+
+  fix(install): report failed install and update steps, no false failures
+
+* Fix(install): no config install on top of a failed panel update; docker build stops at once. [Hiddify-Official]
+
+  - A failed panel package update skips the config update (install.sh
+    would run on a half-installed panel and print Finished before the
+    panel error); the run still fails.
+  - The docker branch exits at once when the panel package does not
+    install, like the missing-UI check next to it.
+
+* Fix(install): third review: run-only core refresh keeps a failed install, downloads checked. [Hiddify-Official]
+
+  - retry_step is run_step plus clearing (it returned 0 on failure); the
+    core refresh after a certificate change only runs run.sh, so it no
+    longer clears a failed core install from step 3.
+  - No Finished line after a failed panel update.
+  - update.sh downloads the updater first (-f): a failed download is an
+    error, not an empty script that succeeds; download.sh does the same
+    for the installer files.
+  - The docker branch of update_panel checks its uv pip install too.
+
+* Fix(install): second review: retries, docker, the panel package and the Update button. [Hiddify-Official]
+
+  - retry_step: a re-run that works (the MySQL retry, the configs and core
+    refresh after a certificate change) clears the step's earlier failure.
+  - In Docker no standalone step is counted (its entrypoint stops on any
+    install error), not only the panel.
+  - services/panel/install.sh: a failed uv pip install of the panel fails
+    the step (the script's status was only its last command).
+  - hiddify_installer.sh: a failed panel package update returns 2 too
+    (release/beta never checked it); a failed config update still runs
+    apply when the panel was updated, as before, and both make the run
+    fail.
+  - update.sh (the panel's Update button, the menu): returns the
+    installer's failure instead of always Finished; the tee path keeps
+    main's exit code.
+
+* Fix(install): count failed steps right, and report a failed update. [Hiddify-Official]
+
+  Review of the first change:
+  - run_step / mark_failed / mark_ok_again: a step run on its own counts
+    once, and a retry that works clears its earlier failure (the MySQL
+    retry, the hiddify-core pre-install that step 3 installs again).
+  - The configs step (replace_variables.sh) and the post-certificate core
+    refresh count too.
+  - Docker keeps starting when the panel step fails (its entrypoint stops
+    on any error), as before.
+  - services/panel/install.sh: the optional GeoLite downloads only warn
+    (GitHub unreachable made a working panel install fail); curl -f so an
+    error page is never saved as a database.
+  - services/panel/run.sh: a failed init-db (migrations) fails the step
+    instead of starting a broken panel.
+  - hiddify_installer.sh: a failed config update returns 2 (1 still means
+    nothing to update), skips the apply and the Finished line, and makes
+    the run fail, so the menu and its caller see it. The docker image
+    build keeps its old behaviour.
+
+* Fix(install): a failed panel, MySQL or core step ends the install with an error. [Hiddify-Official]
+
+  install.sh collects failed steps in FAILED_STEPS and exits 1 when there
+  are any, but only the run_parallel steps were collected. The steps run
+  on their own (MySQL, the panel, the first hiddify-core install) could
+  fail and the install still said it finished: a panel that failed to
+  install (for example its UI build killed for memory) left a blank panel
+  behind a successful install.
+
+* Merge pull request #5733 from Hiddify-Official/fix/status-log-narrow. [Hiddify]
+
+  fix(status,restart): status.log and restart.log fit a phone screen
+
+* Fix(restart): restart.log fits a phone screen too. [Hiddify-Official]
+
+  The Name / Old Status / New Status table was 64 columns wide (name 30,
+  old state 20, the new state right-aligned in 19), so on a phone the new
+  state wrapped. Names are padded to 24, the old state by its visible
+  length (the states are coloured), and the separators are 44 wide: lines
+  are at most 47 columns, with the arrows in one column.
+
+* Fix(status): status.log fits a phone screen. [Hiddify-Official]
+
+  Each service was padded to 50 columns and its state right-aligned in
+  19 more, so a line was 75 columns wide: in the panel's log viewer on a
+  phone the state wrapped under the name. Names are now padded to 26 (the
+  longest unit name is 22) and the separators are 44 wide.
+
+* Merge pull request #5702 from Hiddify-Official/fix/ipv6-install-self-lock. [Hiddify]
+
+  fix(install): a failed IPv6 check no longer turns IPv6 off for good
+
+* Fix(install): a failed IPv6 check no longer turns IPv6 off for good. [Hiddify-Official]
+
+  The installer turned IPv6 off on every interface when a one-second request
+  to ipv6.google.com failed (a slow network, an outage during an install).
+  Turning it off deletes the interfaces' IPv6 addresses, so every later
+  install's check failed too and IPv6 never came back by itself: a node that
+  the parent reaches only over IPv6 stayed cut off. Now only the panel's
+  "IPv4 only" setting turns IPv6 off; a failed check is just a log line.
 
 * Chore(packages): add hiddify-core version 5.9.11 for arm64 and amd64 architectures. [hiddify-com]
 
@@ -8649,5 +9174,3 @@
 * Create mtproto.yml. [hiddify]
 
 * Initial commit. [hiddify]
-
-
