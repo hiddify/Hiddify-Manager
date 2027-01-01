@@ -91,3 +91,5 @@ hiddify-core|5.9.11|arm64|https://github.com/hiddify/hiddify-core/releases/downl
 hiddify-core|5.9.11|amd64|https://github.com/hiddify/hiddify-core/releases/download/v5.9.11/hiddify-core-linux-amd64-glibc.tar.gz|d0d32944323bd160f52c825d217bdab4a28023374f06f168f0c769d1cd9ba718
 hiddify-core|6.2.1|arm64|https://github.com/hiddify/hiddify-core/releases/download/v6.2.1/hiddify-core-linux-arm64-glibc.tar.gz|6b81bc783220471db2adf548f2af3e13c357d21dc91c7e60181b3a2cfd1e1282
 hiddify-core|6.2.1|amd64|https://github.com/hiddify/hiddify-core/releases/download/v6.2.1/hiddify-core-linux-amd64-glibc.tar.gz|0f01cb1a78233a536bf600f8b09f3445c91de1fbf79601a81316942e62c28752
+hiddify-core|6.4.0|arm64|https://github.com/hiddify/hiddify-core/releases/download/v6.4.0/hiddify-core-linux-arm64-glibc.tar.gz|35b3d45d65a44a5d788ee71964bb0c4fb1e3bcadf751722c99dd817d6703eccc
+hiddify-core|6.4.0|amd64|https://github.com/hiddify/hiddify-core/releases/download/v6.4.0/hiddify-core-linux-amd64-glibc.tar.gz|555d039a44bef22bbc70d1f9bce8748d9448c038c7385ff1f2f162a1ef13f27f
