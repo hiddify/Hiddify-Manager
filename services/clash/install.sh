@@ -6,7 +6,10 @@ source /opt/hiddify-manager/scripts/common/package_manager.sh
 
 version="" # use specific version if needed otherwise it will use the latest
 
-download_package clash mihomo.gz $version
+# The recorded version (data/packages.db) outlives this folder: without the program itself, download it again
+force=""
+is_installed ./mihomo || force=force
+download_package clash mihomo.gz "$version" $force
 if [ "$?" == "0" ] || ! is_installed ./mihomo; then
     gunzip -f mihomo.gz || exit 1
     chown root:root mihomo || exit 2

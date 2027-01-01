@@ -185,13 +185,13 @@ function hiddify_random_password() {
 # exists gave "null" and an empty VERSION. So try that page, its Atom feed and the API in turn, and only take a date.
 function get_commit_version() {
     local repo="$1" branch="${2:-dev}" date="" page
-    page=$(curl -sL -m 20 -H "Accept: application/json" "https://github.com/hiddify/$repo/commits/$branch.atom")
+    page=$(curl_nat64 -sL -m 20 -H "Accept: application/json" "https://github.com/hiddify/$repo/commits/$branch.atom")
     date=$(echo "$page" | jq -r '(.payload.commitsRefRoute.commitGroups // .payload.commitGroups // [])[0].commits[0].committedDate // empty' 2>/dev/null)
     if ! [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
-        date=$(curl -sL -m 20 "https://github.com/hiddify/$repo/commits/$branch.atom" | grep -m 1 -o '<updated>[^<]*</updated>' | sed -E 's#</?updated>##g')
+        date=$(curl_nat64 -sL -m 20 "https://github.com/hiddify/$repo/commits/$branch.atom" | grep -m 1 -o '<updated>[^<]*</updated>' | sed -E 's#</?updated>##g')
     fi
     if ! [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
-        date=$(curl -sL -m 20 "https://api.github.com/repos/hiddify/$repo/commits/$branch" | jq -r '.commit.committer.date // empty' 2>/dev/null)
+        date=$(curl_nat64 -sL -m 20 "https://api.github.com/repos/hiddify/$repo/commits/$branch" | jq -r '.commit.committer.date // empty' 2>/dev/null)
     fi
     if ! [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then
         echo "Could not read the latest commit date of $repo ($branch) from GitHub" >&2
@@ -210,21 +210,82 @@ function commit_version() {
     echo "${date:5:11}"
 }
 
+# GitHub and some other hosts have no IPv6 address: on a server without IPv4 every download from them fails, and the
+# install goes on without the proxy cores. curl_nat64 is curl for these hosts: on such a server (only there, and only when
+# the normal way fails) it goes through a public NAT64 gateway (https://nat64.net). The gateway only passes the packets
+# on: TLS is still between this server and the host, and curl checks the host's certificate as always.
+NAT64_PREFIXES="${NAT64_PREFIXES:-2a01:4f8:c2c:123f:64:5 2a01:4f9:c010:3f02:64:0 2a00:1098:2c:0:0:5}"
+IPV4_ONLY_HOSTS="github.com api.github.com codeload.github.com objects.githubusercontent.com release-assets.githubusercontent.com pks.haproxy.com"
+
+function has_ipv4_route() {
+    ip -4 route get 1.1.1.1 >/dev/null 2>&1
+}
+
+# nat64_addresses <prefix>: "host:443:[address]" of each of these hosts behind this gateway, one per line.
+function nat64_addresses() {
+    local host
+    for host in $IPV4_ONLY_HOSTS; do
+        # not getent: it leaves IPv4 addresses out on a machine without IPv4
+        python3 -c 'import socket, sys
+a = socket.inet_aton(socket.getaddrinfo(sys.argv[1], 443, socket.AF_INET, socket.SOCK_STREAM)[0][4][0])
+print("%s:443:[%s:%02x%02x:%02x%02x]" % (sys.argv[1], sys.argv[2], *a))' "$host" "$1" 2>/dev/null
+    done
+}
+
+function curl_nat64() {
+    local code prefix line
+    curl "$@"
+    code=$?
+    case $code in
+    6 | 7 | 28) ;; # no address, no connection, timeout
+    *) return $code ;;
+    esac
+    has_ipv4_route && return $code
+    for prefix in $NAT64_PREFIXES; do
+        local resolve=()
+        while read -r line; do resolve+=(--resolve "$line"); done < <(nat64_addresses "$prefix")
+        [ ${#resolve[@]} -gt 0 ] || return $code
+        curl "${resolve[@]}" --connect-timeout 10 "$@"
+        code=$?
+        case $code in
+        6 | 7 | 18 | 28 | 35 | 52 | 55 | 56 | 92) ;; # this gateway is down or broke the connection: the next one
+        *) return $code ;;
+        esac
+    done
+    return $code
+}
+
+# git for GitHub addresses, as curl_nat64 (needs git 2.37: Ubuntu 24.04 and later). The addresses go in a config file:
+# unlike `git -c`, the submodules' own git processes read it too.
+function git_nat64() {
+    local code prefix config
+    git "$@" && return 0
+    code=$?
+    has_ipv4_route && return $code
+    config=$(mktemp) || return $code
+    for prefix in $NAT64_PREFIXES; do
+        { echo "[http]"; nat64_addresses "$prefix" | sed 's/^/    curloptResolve = "/; s/$/"/'; } >"$config"
+        GIT_CONFIG_GLOBAL="$config" git "$@" && code=0 && break
+    done
+    rm -f "$config"
+    return $code
+}
+
 function get_pre_release_version() {
     # lastversion "$1" --pre --at github
-    VERSION=$(curl -sL "https://api.github.com/repos/hiddify/$1/releases" | jq -r 'map(select(.prerelease == true or .draft == true)) | sort_by(.created_at) | last | .tag_name')
+    VERSION=$(curl_nat64 -sL "https://api.github.com/repos/hiddify/$1/releases" | jq -r 'map(select(.prerelease == true or .draft == true)) | sort_by(.created_at) | last | .tag_name')
     VERSION=${VERSION/#v/}
     echo $VERSION
 }
 
 function get_release_version() {
-    VERSION=$(curl -sL "https://api.github.com/repos/hiddify/$1/releases" | jq -r 'map(select(.prerelease == false)) | sort_by(.created_at) | last | .tag_name')
+    VERSION=$(curl_nat64 -sL "https://api.github.com/repos/hiddify/$1/releases" | jq -r 'map(select(.prerelease == false)) | sort_by(.created_at) | last | .tag_name')
     if [ -z $VERSION ]; then
         # COMMIT_URL=https://api.github.com/repos/hiddify/$1/releases/latest
         # VERSION=$(curl -s --connect-timeout 1 $COMMIT_URL | jq -r .tag_name)
-        location=$(curl -sI "https://github.com/hiddify/$1/releases/latest" | grep -i location | awk -F' ' '{print $2}' | tr -d '\r')
+        location=$(curl_nat64 -sI "https://github.com/hiddify/$1/releases/latest" | grep -i location | awk -F' ' '{print $2}' | tr -d '\r')
         if [[ $location == *"latest"* ]]; then
-            location=$(curl -sI "$location" | grep -i location | awk -F' ' '{print $2}' | tr -d '\r')
+            location=$(curl_nat64 -sI "$location" | grep -i location | awk -F' ' '{print $2}' | tr -d '\r')
         fi
 
         VERSION=$(echo $location | rev | awk -F/ '{print $1}' | rev)
@@ -752,7 +813,7 @@ function install_panel_from_git() {
     local dir
     dir=$(mktemp -d /var/tmp/hiddify-panel-src.XXXXXX) || return 1
     local rc=0
-    if ! git clone --quiet --depth 1 --recurse-submodules ${ref:+--branch "$ref"} "$HIDDIFY_PANEL_GIT_URL" "$dir/src"; then
+    if ! git_nat64 clone --quiet --depth 1 --recurse-submodules ${ref:+--branch "$ref"} "$HIDDIFY_PANEL_GIT_URL" "$dir/src"; then
         error "Could not download the panel source (${ref:-default branch})"
         rc=1
     elif ! build_panel_ui "$dir/src" --force; then

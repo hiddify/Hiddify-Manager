@@ -3,7 +3,10 @@ source /opt/hiddify-manager/scripts/common/package_manager.sh
 
 mkdir -p bin 
 
-download_package rpxy-l4 rpxy-l4.tar.gz 
+# The recorded version (data/packages.db) outlives this folder: without the program itself, download it again
+force=""
+[ -x ./bin/rpxy-l4 ] || force=force
+download_package rpxy-l4 rpxy-l4.tar.gz "" $force
 if [ "$?" == "0" ] || [ ! -x ./bin/rpxy-l4 ]; then
     systemctl stop hiddify-rpxy-l4.service >/dev/null 2>&1
     rm -rf bin/*
