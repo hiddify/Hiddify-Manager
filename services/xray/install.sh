@@ -5,7 +5,10 @@ version="" #use specific version if needed otherwise it will use the latest
 mkdir -p bin run
 
 
-download_package xray sb.zip $version
+# The recorded version (data/packages.db) outlives this folder: without the program itself, download it again
+force=""
+is_installed ./bin/xray || force=force
+download_package xray sb.zip "$version" $force
 if [ "$?" == "0"  ] || ! is_installed ./bin/xray; then
     systemctl stop hiddify-xray.service > /dev/null 2>&1 
     rm -rf bin/*

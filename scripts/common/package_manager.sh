@@ -117,7 +117,7 @@ download_package() {
     # Download the file
     echo "Downloading package $package_name version $requested_version for $arch... current version is $existing_version"
     local tmp_file=$(mktemp)
-    curl -sL -o "$tmp_file" "$url"
+    curl_nat64 -sL -o "$tmp_file" "$url"
     if [[ $? -ne 0 ]]; then
         error "Error downloading file: $url"
         rm "$tmp_file"

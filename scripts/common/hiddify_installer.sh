@@ -323,7 +323,7 @@ function update_from_github() {
     # VERSION is only written once the new files are in place (else update.sh would think it is already updated).
     local work
     work=$(mktemp -d) || return 1
-    if ! curl -fsSL --retry 2 --connect-timeout 20 -o "$work/$file_name" "$url"; then
+    if ! curl_nat64 -fsSL --retry 2 --connect-timeout 20 -o "$work/$file_name" "$url"; then
         echo "ERROR: could not download $url" >&2
         rm -rf "$work"
         return 1
