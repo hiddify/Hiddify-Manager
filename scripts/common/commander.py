@@ -1,4 +1,5 @@
 #!/opt/hiddify-manager/.venv313/bin/python
+import fcntl
 import os
 import subprocess
 import time
@@ -36,6 +37,62 @@ def _service_name(unit: str) -> str:
 
 def _run_direct(cmd: list[str]) -> None:
     subprocess.run(cmd, shell=False, check=True)
+
+
+LOCKS = os.environ.get("HIDDIFY_LOCKS") or "/run/hiddify/locks"
+
+
+def _unit_busy(service: str) -> bool:
+    """Running, starting or stopping, or not unloaded yet (systemd-run refuses the name of a loaded unit)."""
+    if not systemd_available():
+        return False
+    res = subprocess.run(["systemctl", "show", "-p", "LoadState", "--value", service], check=False, capture_output=True, text=True)
+    return res.stdout.strip() == "loaded"
+
+
+def _installer_busy() -> bool:
+    """Another install, update or apply holds the installer's lock (utils.sh set_lock): one started now would just end."""
+    try:
+        fd = os.open(os.path.join(LOCKS, "0-install.lock"), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def run_after_others(cmd: list[str], unit: str) -> None:
+    """``run``, but a call made while an install or apply runs is not lost: what changed meanwhile may not be in that one,
+    so there is one more run after it. Calls made while one waits already are covered by that one."""
+    service = _service_name(unit)
+
+    def busy() -> bool:
+        return _unit_busy(service) or _installer_busy()
+
+    os.makedirs(LOCKS, mode=0o755, exist_ok=True)
+    # 0600: another user who could open it could hold it, and no apply would run
+    with open(os.open(os.path.join(LOCKS, f"{unit}.waiting.lock"), os.O_CREAT | os.O_RDWR, 0o600), "w") as waiting:
+        try:
+            fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # another call waits: its run starts after this moment
+        deadline = time.monotonic() + 1800
+        subprocess.run(["systemctl", "reset-failed", service], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) if systemd_available() else None
+        while busy():
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"{service}: an install or apply still runs after 30 minutes, not started")
+            time.sleep(1)
+        cmd = _with_interpreter(cmd)
+        process = subprocess.Popen(["systemd-run", f"--unit={unit}", "--collect", "--wait", "--", *cmd] if systemd_available() else cmd)
+        # Until it runs, a new call must still see this one as the waiting one (it would start a second one)
+        while process.poll() is None and not busy():
+            time.sleep(0.1)
+    if code := process.wait():
+        raise SystemExit(code)
 
 
 def run_isolated(cmd: list[str], unit: str, wait_if_active: bool = False) -> None:
@@ -104,7 +161,7 @@ def id():
 @cli.command("apply")
 def apply():
     cmd = [Command.apply.value, "--no-gui"]
-    run(cmd, unit="hiddify-apply")
+    run_after_others(cmd, "hiddify-apply")
 
 
 @cli.command("install")
